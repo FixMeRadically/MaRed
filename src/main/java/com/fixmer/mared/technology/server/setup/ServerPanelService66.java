@@ -38,7 +38,7 @@ public final class ServerPanelService66 {
     private static Path preferences(){return Minecraft.getInstance().gameDirectory.toPath().resolve("config/mared/server-panel66.json").toAbsolutePath().normalize();}
     public static JsonObject preferencesRead(){
         try{Path p=preferences();if(Files.isRegularFile(p,LinkOption.NOFOLLOW_LINKS)&&Files.size(p)<=16384)return settings(JsonParser.parseString(Files.readString(p)).getAsJsonObject());}catch(IOException|RuntimeException ignored){}
-        JsonObject p=new JsonObject();Path candidate=Path.of(System.getProperty("user.home"),"Desktop","server");p.addProperty("server",Files.isDirectory(candidate)?candidate.toString():"");p.addProperty("jar","");p.addProperty("side","BOTH");p.addProperty("authMode","LOCAL_OFFLINE");p.addProperty("port",27690);return p;
+        JsonObject p=new JsonObject();p.addProperty("server","");p.addProperty("jar","");p.addProperty("side","BOTH");p.addProperty("authMode","LOCAL_OFFLINE");p.addProperty("port",27690);return p;
     }
     private static void write(Path file,JsonObject object)throws IOException{
         ServerSetupBundle59.ensureDirectory(file.getParent());

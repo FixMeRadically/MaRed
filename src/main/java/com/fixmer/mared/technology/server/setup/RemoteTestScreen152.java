@@ -16,7 +16,15 @@ public final class RemoteTestScreen152 extends MaredScreen {
         var mc=Minecraft.getInstance();
         if(mc.getConnection()==null||mc.getSingleplayerServer()!=null)return "mared.remote152.need_connection154";
         if(!DedicatedPanelService75.hasRemote())return "mared.remote152.need_panel154";
+        DedicatedPanelService75.poll(false,"");
         if(com.fixmer.mared.technology.permissions.MaopClient153.required()&&!com.fixmer.mared.technology.permissions.MaopClient153.state().equals("READY"))return "mared.remote152.need_device154";
+        if(DedicatedPanelService75.remote().isEmpty()){
+            return switch(DedicatedPanelService75.result()){
+                case "DENIED","ACCESS88_DENIED","ACCESS88_REVOKED_OR_EXPIRED","AUTH153_REQUIRED" -> "mared.remote152.need_rights154";
+                case "NOT_MANAGED","REFUSED","INVALID" -> "mared.remote152.need_controller154";
+                default -> "mared.integration116.route.WAITING";
+            };
+        }
         if(!"true".equals(DedicatedPanelService75.remote().get("test152")))return "mared.remote152.need_controller154";
         if(!DedicatedPanelService75.canRemote88("STAGE")||!DedicatedPanelService75.canRemote88("RESTART")||!DedicatedPanelService75.canRemote88("COMMIT"))return "mared.remote152.need_rights154";
         return "";

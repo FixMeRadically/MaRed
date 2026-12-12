@@ -15,7 +15,26 @@ public final class WorkspacePresence121 {
   if(sequence<=sequences.getOrDefault(actor,0L)||rgb<0||rgb>0xffffff||label==null||label.isBlank()||label.length()>48||label.chars().anyMatch(Character::isISOControl))throw new IllegalArgumentException("PRESENCE");
   if(!sequences.containsKey(actor)&&sequences.size()>=64)throw new IllegalArgumentException("LIMIT");long now=clock.getAsLong();sequences.put(actor,sequence);cursors.put(actor,new Cursor(actor,WorkspacePolicy121.path(file),label,rgb,anchor,selection,sequence,Math.addExact(now,ttl),editing));
  }
- public synchronized List<Cursor> visible(WorkspacePolicy121 policy,UUID viewer){long now=clock.getAsLong();cursors.entrySet().removeIf(e->e.getValue().expires<=now||!policy.allows(e.getKey(),WorkspacePolicy121.Capability.READ,e.getValue().file)||!policy.panel(e.getKey(),WorkspacePolicy121.Panel.CODE,e.getValue().file));return cursors.values().stream().filter(c->policy.allows(viewer,WorkspacePolicy121.Capability.READ,c.file)&&policy.panel(viewer,WorkspacePolicy121.Panel.CODE,c.file)).sorted(Comparator.comparing(c->c.actor.toString())).toList();}
+ public synchronized List<Cursor> visible(WorkspacePolicy121 policy, UUID viewer) {
+  long now = clock.getAsLong();
+  cursors.values().removeIf(cursor -> cursor.expires() <= now || !canSee(policy, cursor.actor(), cursor.file()));
+  return cursors.values().stream()
+      .filter(cursor -> canSee(policy, viewer, cursor.file()))
+      .sorted(Comparator.comparing(cursor -> cursor.actor().toString())).toList();
+ }
+ /** Looks up one sender for an incremental presence notification. */
+ public synchronized Cursor visible(WorkspacePolicy121 policy, UUID viewer, UUID sender) {
+  Cursor cursor = cursors.get(sender);
+  if (cursor == null) return null;
+  if (cursor.expires() <= clock.getAsLong() || !canSee(policy, sender, cursor.file())) {
+   cursors.remove(sender);
+   return null;
+  }
+  return canSee(policy, viewer, cursor.file()) ? cursor : null;
+ }
+ private static boolean canSee(WorkspacePolicy121 policy, UUID actor, String path) {
+  return policy.allows(actor, WorkspacePolicy121.Capability.READ, path) && policy.panel(actor, WorkspacePolicy121.Panel.CODE, path);
+ }
  public synchronized void disconnect(UUID actor){cursors.remove(actor);/* sequence retained until session ends to reject replay */}
  /** Adapter calls only after replacing the authenticated session, never for a packet retry. */
  public synchronized void newSession(UUID actor){cursors.remove(actor);sequences.remove(actor);}

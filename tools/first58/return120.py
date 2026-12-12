@@ -51,7 +51,7 @@ def reconnect(w,notify,cancel,ask):
   try:joined=w.join(notify,cancel,ask)
   except ValueError as error:
    code=error.args[0] if len(error.args)==1 and isinstance(error.args[0],str) else ''
-   if code not in {'REMOTE70_JOIN_TIMEOUT','AUTH89_LOGIN_REQUIRED','AUTH89_HANDOFF_TIMEOUT','AUTH89_UNAVAILABLE'}:raise
+   if code not in {'REMOTE70_JOIN_TIMEOUT','REMOTE70_DEVICE_JOIN','AUTH89_LOGIN_REQUIRED','AUTH89_HANDOFF_TIMEOUT','AUTH89_UNAVAILABLE'}:raise
    # The previous client is already usable. A missing old-code admission must not kill it.
    w.command('CANCEL');w.return_result119['reconnectReason']=code;w.state('RESTORED');return False
   if joined:

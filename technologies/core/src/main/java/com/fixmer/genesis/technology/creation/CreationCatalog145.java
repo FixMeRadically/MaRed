@@ -34,7 +34,7 @@ public final class CreationCatalog145 {
         case MODS -> List.of(PROJECTS,SCRIPTS,files("blocks","block","blocks","blockstates"),files("entities","entity","entities"),MODELS,ANIMATIONS,CONFIGS,files("resources","resources","assets"),files("build",".gradle",".kts",".properties"));
         case DATAPACKS -> List.of(PROJECTS,files("functions","function","functions",".mcfunction"),files("recipes","recipe","recipes"),files("loot","loot_table","loot_tables"),files("tags","tags"),files("advancements","advancement","advancements"),SCRIPTS);
         case MAPS -> List.of(tool("commands",Tool.COMMANDS),PROJECTS,SCRIPTS,files("functions","function","functions",".mcfunction"),files("scenarios","scenarios",".mr"),files("data","data",".json"));
-        case SERVERS -> List.of(tool("server",Tool.SERVER),tool("server_configs156",Tool.SERVER_TOOLS),tool("server_settings156",Tool.SERVER_TOOLS));
+        case SERVERS -> List.of(tool("server",Tool.SERVER),tool("server_configs156",Tool.SERVER_TOOLS),tool("server_settings156",Tool.SERVER_TOOLS),tool("server_rights",Tool.SERVER_TOOLS));
         case SHADERS -> List.of(PROJECTS,files("shader_code",".glsl",".vsh",".fsh",".gsh",".csh",".vert",".frag"),files("programs","program"),CONFIGS,SCRIPTS);
         case MODPACKS -> List.of(PROJECTS,files("mods","mods",".mrpack",".jar"),CONFIGS,files("recipes","recipe","recipes","kubejs","scripts"),files("resources","resourcepacks","datapacks"),SCRIPTS);
         case RESOURCEPACKS -> List.of(PROJECTS,files("textures","textures",".png"),MODELS,ANIMATIONS,files("sounds","sounds",".ogg"),files("fonts","font"),files("translations","lang"),SCRIPTS);

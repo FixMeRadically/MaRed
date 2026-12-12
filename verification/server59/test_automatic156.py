@@ -11,9 +11,12 @@ class Automatic156(unittest.TestCase):
   for target,name,value in [(auto.base,'settings',(self.settings,self.key)),(auto.publication79,'available',None),(auto.publication79,'baseline',(self.seed,'first'))]:
    mock=patch.object(target,name,return_value=value);mock.start();self.addCleanup(mock.stop)
   self.calls=[]
+  self.draft=self.root/'drafts84/script84-fixture'
+  self.draft.mkdir(parents=True)
+  (self.draft/'draft84').write_text('temporary build input')
   def release(project,root,action,*a,**kw):
    self.calls.append((action,kw))
-   return {'draft':str(self.root/'drafts84/one')} if action=='script-prepare' else {'ticket':'a'*64} if action=='script-preview' else {'authored':kw['label'],'release':'release-id'}
+   return {'draft':str(self.draft)} if action=='script-prepare' else {'ticket':'a'*64} if action=='script-preview' else {'authored':kw['label'],'release':'release-id'}
   mock=patch.object(auto.publication84,'run',side_effect=release);mock.start();self.addCleanup(mock.stop)
  def ready(self):return auto.prepare(self.root,self.root,self.snapshot,self.client,self.job)
  def rollout(self,view=None):
@@ -67,6 +70,19 @@ class Automatic156(unittest.TestCase):
    self.assertNotEqual(retry['request'],old)
    self.assertEqual([call.args[1] for call in submit.call_args_list],['COMMIT'])
 
+ def test_explicit_retry_of_automatic_commit_never_offers_again(self):
+  data=self.ready()
+  self.rollout({'control':'{"phase":"PREPARING","release":"release-id","commitError":"CONTROL73_COMMIT_IO_RETRY"}'})
+  stage=str(uuid.uuid4())
+  auto.store(self.root,self.key,self.job,dict(data,phase='WAITING',stageRequest=stage,ownerAuto='true',once='false'))
+  request=str(uuid.uuid4())
+  with patch('first58.dedicated75.submit',return_value=request) as submit:
+   retried=auto.launch(self.root,self.root,self.job)
+  submit.assert_called_once_with(self.root,'COMMIT',data['label'])
+  self.assertEqual(retried['stageRequest'],stage)
+  self.assertEqual(retried['request'],request)
+  self.assertEqual(retried['phase'],'COMMIT_QUEUED')
+
  def test_failed_commit_cannot_be_retried_even_if_view_is_old(self):
   data=self.ready();self.rollout()
   nonce=str(uuid.uuid4())
@@ -84,6 +100,50 @@ class Automatic156(unittest.TestCase):
   data=self.ready();self.assertEqual(data['phase'],'READY');self.assertEqual([x[0] for x in self.calls],['script-prepare','script-preview','script-author']);self.assertEqual(self.calls[-1][1]['ticket'],'a'*64);self.assertEqual(self.calls[-1][1]['fallback'],self.seed)
  def test_same_job_does_not_sign_twice(self):
   first=self.ready();second=self.ready();self.assertEqual(first,second);self.assertEqual(len(self.calls),3)
+ def test_selected_release_does_not_copy_the_live_client_set(self):
+  with patch.object(auto,'copy_mods') as copy:
+   prepared=auto.prepare(self.root,self.root,self.snapshot,None,self.job)
+  self.assertEqual(prepared['phase'],'READY')
+  copy.assert_not_called()
+
+ def test_autonomous_job_is_handed_to_the_controller_while_empty(self):
+  data=self.ready()
+  self.rollout({'control':'{"autoStage157":true,"autoOfferWait":true}'})
+  nonce=str(uuid.uuid4())
+  def stage(root,action,label):
+   self.assertEqual(action,'STAGE_AUTO_WAIT')
+   write(root/'rollout118',self.key,dict(schema='118',run=self.run,label=label,phase='PREPARED',
+        stageRequest=nonce,release=data['release'],offerState='WAITING_PLAYERS'))
+   return nonce
+  with patch('first58.dedicated75.submit',side_effect=stage) as submitted:
+   handed_off=auto.launch(self.root,self.root,self.job,autonomous=True)
+   self.assertEqual(handed_off['phase'],'HANDED_OFF')
+   self.assertEqual(handed_off['stageRequest'],nonce)
+   self.assertEqual(auto.launch(self.root,self.root,self.job,autonomous=True),handed_off)
+   submitted.assert_called_once()
+
+ def test_interrupted_handoff_recovers_from_the_signed_preparation(self):
+  data=self.ready()
+  self.rollout({'control':'{"autoStage157":true,"autoOfferWait":true}'})
+  nonce=str(uuid.uuid4())
+  auto.store(self.root,self.key,self.job,dict(data,phase='OFFERING',ownerAuto='true',autonomous='true',once='false'))
+  write(self.root/'rollout118',self.key,dict(schema='118',run=self.run,label=data['label'],phase='PREPARED',
+       stageRequest=nonce,release=data['release'],offerState='WAITING_PLAYERS'))
+  with patch('first58.dedicated75.submit') as submit:
+   recovered=auto.launch(self.root,self.root,self.job,autonomous=True)
+  self.assertEqual((recovered['phase'],recovered['stageRequest']),('HANDED_OFF',nonce))
+  submit.assert_not_called()
+ def test_cleanup_only_removes_the_successful_automatic_draft(self):
+  manual=self.draft.with_name('script84-manual')
+  manual.mkdir()
+  self.assertEqual(self.ready()['phase'],'READY')
+  self.assertFalse(self.draft.exists())
+  self.assertTrue(manual.is_dir())
+  self.assertTrue(self.snapshot.is_dir())
+ def test_failed_receipt_leaves_draft(self):
+  with patch.object(auto,'store',side_effect=OSError('fixture disk failure')):
+   with self.assertRaises(OSError):self.ready()
+  self.assertTrue(self.draft.is_dir())
  def test_reused_job_other_snapshot_rejected(self):
   self.ready();other=self.root/'other';other.mkdir()
   with self.assertRaisesRegex(ValueError,'JOB_CHANGED'):auto.prepare(self.root,self.root,other,self.client,self.job)
@@ -200,6 +260,26 @@ class Automatic156(unittest.TestCase):
   self.assertEqual([call.args[1] for call in submit.call_args_list],['STAGE'])
   self.assertEqual(auto.load(self.root,self.key,self.job)['phase'],'CANCELLED')
 
+ def test_empty_server_can_retry_same_signed_release(self):
+  data=self.ready();self.rollout({'control':'{"autoStage157":true}'})
+  def stage(root,action,label):
+   self.assertEqual(action,'STAGE_AUTO')
+   write(root/'rollout118',self.key,dict(schema='118',run=self.run,label=label,phase='CANCELLED',
+        stageRequest='stage-empty',release=data['release'],reason='REMOTE72_NO_PLAYERS'))
+   return 'stage-empty'
+  with patch('first58.dedicated75.submit',side_effect=stage) as submit:
+   with self.assertRaisesRegex(ValueError,'REMOTE72_NO_PLAYERS'):auto.launch(self.root,self.root,self.job)
+   submit.assert_called_once()
+  ready=auto.load(self.root,self.key,self.job)
+  self.assertEqual((ready['phase'],ready['release']),('READY',data['release']))
+  self.assertNotIn('stageRequest',ready)
+  def current_started(_):
+   write(self.root/'rollout118',self.key,dict(schema='118',run=self.run,label=data['label'],phase='COMMIT_SEEN',
+        stageRequest='stage-retry',release=data['release']))
+  with patch('first58.dedicated75.submit',return_value='stage-retry') as submit,patch.object(auto.time,'sleep',side_effect=current_started):
+   self.assertEqual(auto.launch(self.root,self.root,self.job)['phase'],'COMMIT_QUEUED')
+   submit.assert_called_once()
+
  def test_no_acceptance_requests_cancellation(self):
   self.ready();self.rollout({'control':'{"phase":"PREPARING","release":"release-id","accepted":0,"prepared":0,"pending":0}'})
   with patch('first58.dedicated75.submit',side_effect=['stage','cancel']) as submit:
@@ -308,6 +388,30 @@ class Automatic156(unittest.TestCase):
   with patch.object(auto.https78,'load',return_value=(None,None,None)),patch.object(auto.https78,'public_info',return_value={'endpoint':'https://localhost:8443/'}),patch.object(auto.publication83,'command',return_value=generated) as issue,patch.object(auto.https78,'save',autospec=True) as save,patch('first58.dedicated75.submit',side_effect=self.enqueue):
    result=auto.launch(self.root,self.root,self.job)
    self.assertEqual(result['phase'],'COMMIT_QUEUED');self.assertEqual(issue.call_args.args[2],'com.fixmer.genesis.technology.server.remote.TlsIdentity159');self.assertEqual(save.call_args.args[-1],Path(self.settings['java']));self.assertEqual(save.call_args.args[-3],Path(generated['key']));self.assertEqual(len(save.call_args.args),7)
+ def test_bootstrap_addresses_follow_the_server_topology(self):
+  self.settings['port']='25571'
+  for endpoint,game,bind in [
+   ('https://localhost:8443/','localhost:25571','127.0.0.1'),
+   ('https://[::1]:8443/','[::1]:25571','::1'),
+  ]:
+   self.assertEqual(auto.initial_addresses(self.settings,'',endpoint),(game,endpoint))
+   self.assertEqual(auto.distribution_bind(self.settings,endpoint),bind)
+  with self.assertRaisesRegex(ValueError,'OFFLINE_CLIENT_ROLLOUT'):
+   auto.initial_addresses(self.settings,'','https://192.168.1.2:8443/')
+  with self.assertRaisesRegex(ValueError,'OFFLINE_CLIENT_ROLLOUT'):
+   auto.distribution_bind(self.settings,'https://example.org:8443/')
+  self.settings['auth']='true'
+  for endpoint,game,bind in [
+   ('https://192.168.1.2:8443/','192.168.1.2:25571','0.0.0.0'),
+   ('https://[fd12::5]:8443/','[fd12::5]:25571','::'),
+   ('https://files.example.org/','game.example.org:35190','0.0.0.0'),
+  ]:
+   self.assertEqual(auto.initial_addresses(self.settings,game,endpoint),(game,endpoint))
+   self.assertEqual(auto.distribution_bind(self.settings,endpoint),bind)
+   self.assertTrue(auto.base.published_port_matches(self.settings,game))
+  self.assertFalse(auto.base.published_port_matches(self.settings,'game.example.org:65536'))
+  self.settings['auth']='false'
+  self.assertFalse(auto.base.published_port_matches(self.settings,'localhost:35190'))
  def test_tls_half_manual_pair_is_not_replaced(self):
   self.ready();self.rollout()
   with patch.object(auto.https78,'load',return_value=(None,None,None)):

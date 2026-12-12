@@ -95,7 +95,9 @@ def restore(server, root, key, app, java):
         raise ValueError('TRIAL171_RETURN_INVENTORY')
     changes = Changes104(server, root, key)
     with contextlib.ExitStack() as locks:
-        locks.enter_context(base.stopped_world(server, level))
+        # The trial copy excludes session.lock. A crash before its first
+        # launch can leave it missing, so acquire the same lock by creating it.
+        locks.enter_context(base.stopped_world(server, level, create_lock=level==m['trial']))
         if level!=m['original']:
             locks.enter_context(base.stopped_world(server, m['original']))
         loaded = changes.load()
@@ -133,4 +135,5 @@ def restore(server, root, key, app, java):
             (root / name).unlink(missing_ok=True)
         review.unlink(missing_ok=True)
         (root / MARKER).unlink()
+        changes.discard_payloads(m['change'], m['seal'], 'RESTORED')
     return m['original']

@@ -16,13 +16,34 @@ from first58.dedicated88 import Owner88
 from first58.dedicated103 import Owner103,launcher
 from first58 import https78,repair78,publication79
 
+def recovery_output(result,record):
+ if not record:
+  print(json.dumps(result,ensure_ascii=False))
+  return
+ from first58.bridge67 import body
+ if 'rows' in result:
+  fields=('schema','root','run','world','latest','successor','successorState','successorCode','successorTicket')
+  data={name:str(result[name]) for name in fields}
+  data['rows']='\n'.join('\t'.join((str(row['generation']),str(row['eligible']).lower(),
+      row['kind'],row['reason'],row['ticket'],row['savedAt'],row['release'])) for row in result['rows'])
+ else:
+  data={name:str(result[name]) for name in ('schema','root','generation','release')}
+ sys.stdout.buffer.write(body(data))
+
 def main():
  p=argparse.ArgumentParser(description=__doc__);p.add_argument('project',type=Path);sub=p.add_subparsers(dest='action',required=True)
  q=sub.add_parser('init');q.add_argument('server',type=Path);q.add_argument('--root',type=Path);q.add_argument('--java',type=Path)
- q=sub.add_parser('recover');q.add_argument('root',type=Path);q.add_argument('generation',type=int);q.add_argument('ticket');q.add_argument('--target',type=Path);q.add_argument('--java',type=Path);q.add_argument('--allow-older',action='store_true')
+ q=sub.add_parser('recover');q.add_argument('root',type=Path);q.add_argument('generation',type=int);q.add_argument('ticket');q.add_argument('--target',type=Path);q.add_argument('--java',type=Path);q.add_argument('--allow-older',action='store_true');q.add_argument('--record',action='store_true')
+ for name in ('catalog','repair','open-recovery','migrate-recovery'):
+  q=sub.add_parser(name);q.add_argument('root',type=Path);q.add_argument('--record',action='store_true')
+  if name=='repair':
+   q.add_argument('--expected');q.add_argument('--java',type=Path)
+  if name in {'open-recovery','migrate-recovery'}:q.add_argument('expected')
+  if name=='migrate-recovery':q.add_argument('--java',type=Path,required=True)
+ q=sub.add_parser('recovery-origin');q.add_argument('root',type=Path)
  for name in ('tls-save','tls-check'):
   q=sub.add_parser(name);q.add_argument('root',type=Path);q.add_argument('public',type=Path);q.add_argument('cert',type=Path);q.add_argument('key',type=Path);q.add_argument('--bind',default='127.0.0.1');q.add_argument('--java',type=Path)
- for name in ('run','status','history','catalog','repair','tls-status','tls-disable','tls-probe','launcher103'):
+ for name in ('run','status','history','tls-status','tls-disable','tls-probe','launcher103'):
   q=sub.add_parser(name);q.add_argument('root',type=Path)
  for action in ('release-preview','release-author'):
   q=sub.add_parser(action);q.add_argument('root',type=Path);q.add_argument('client',type=Path);q.add_argument('server',type=Path);q.add_argument('--label',required=True);q.add_argument('--ttl',type=int,default=86400);q.add_argument('--baseline',type=Path)
@@ -39,30 +60,47 @@ def main():
   q=sub.add_parser(action);q.add_argument('root',type=Path)
   if action=='renewal-save':q.add_argument('--enabled',choices=['true','false'],required=True);q.add_argument('--ttl',type=int,required=True);q.add_argument('--margin',type=int,required=True)
   if action=='renewal-request':q.add_argument('operation',choices=['RENEW','REPAIR','ABORT'])
- q=sub.add_parser('auto-prepare156');q.add_argument('root',type=Path);q.add_argument('input',type=Path);q.add_argument('clientmods',type=Path);q.add_argument('job');q.add_argument('--game',default='');q.add_argument('--endpoint',default='');q.add_argument('--side',choices=['CLIENT','SERVER','BOTH'],default='BOTH')
- q=sub.add_parser('auto-launch156');q.add_argument('root',type=Path);q.add_argument('job');q.add_argument('--cert',default='');q.add_argument('--key',default='');q.add_argument('--bind',default='127.0.0.1');q.add_argument('--once',action='store_true')
+ q=sub.add_parser('auto-prepare156');q.add_argument('root',type=Path);q.add_argument('input',type=Path);q.add_argument('clientmods',type=Path,nargs='?');q.add_argument('job');q.add_argument('--game',default='');q.add_argument('--endpoint',default='');q.add_argument('--side',choices=['CLIENT','SERVER','BOTH'],default='BOTH')
+ q.add_argument('--cert',default='');q.add_argument('--key',default='');q.add_argument('--bind',default='')
+ q=sub.add_parser('auto-launch156');q.add_argument('root',type=Path);q.add_argument('job');q.add_argument('--cert',default='');q.add_argument('--key',default='');q.add_argument('--bind',default='');q.add_argument('--once',action='store_true');q.add_argument('--autonomous',action='store_true')
  q=sub.add_parser('author');q.add_argument('root',type=Path);q.add_argument('public_export',type=Path);q.add_argument('next_server_mods',type=Path);q.add_argument('--label',default='r1')
  q=sub.add_parser('command');q.add_argument('root',type=Path);q.add_argument('command',choices=['restart','local-test-on','local-test-off','stage','offer','status','commit','cancel','close','continue-wait','publish-baseline','stop']);q.add_argument('--label',default='r1')
  a=p.parse_args();project=safe(a.project)
  if a.action in {'init','recover'}:
-  java=a.java or (Path(os.environ['JAVA_HOME'])/'bin/java.exe' if os.environ.get('JAVA_HOME') else Path(shutil.which('java') or 'java'));root=a.root if a.action=='init' else a.target
+  java=a.java or (Path(os.environ['JAVA_HOME'])/'bin'/('java.exe' if os.name=='nt' else 'java') if os.environ.get('JAVA_HOME') else Path(shutil.which('java') or 'java'));root=a.root if a.action=='init' else a.target
+  if a.action=='recover' and (safe(a.root)/'owner104').exists():raise ValueError('FOLDER118_USE_FOLDER_OWNER')
   if root is None:
    local=os.environ.get('LOCALAPPDATA')
    if not local:raise ValueError('DEDICATED75_SET_ROOT')
    parent=safe(Path(local)/'Genesis/dedicated75');parent.mkdir(parents=True,exist_ok=True);root=parent/uuid.uuid4().hex
-  if a.action=='init':initialize(project,safe(a.server),safe(root),safe(java));result={'root':str(safe(root))}
-  else:
-   try:result=recover(project,safe(a.root),a.generation,a.ticket,safe(root),safe(java),a.allow_older)
-   except Exception:
-    if safe(root).is_dir():print(json.dumps({'incompleteRoot':str(safe(root))},ensure_ascii=False))
-    raise
-  print(json.dumps(result,ensure_ascii=False));return
- root=safe(a.root);s,key=old.settings(root)
- if (root/'owner104').exists() and a.action in {'run','init','recover','launcher103','repair','catalog'}:raise ValueError('FOLDER118_USE_FOLDER_OWNER')
+  root=safe(root)
+  if a.action=='init':
+   initialize(project,safe(a.server),root,safe(java))
+   print(json.dumps({'root':str(root)},ensure_ascii=False));return
+  existed=root.exists()
+  try:result=recover(project,safe(a.root),a.generation,a.ticket,root,safe(java),a.allow_older)
+  except Exception:
+   if not a.record and not existed and (root/'import77.pending').is_file():
+    print(json.dumps({'incompleteRoot':str(root)},ensure_ascii=False))
+   raise
+  recovery_output(result,a.record);return
+ root=safe(a.root)
+ if (root/'owner104').exists() and a.action in {'run','launcher103','repair','catalog','open-recovery','migrate-recovery','recovery-origin'}:raise ValueError('FOLDER118_USE_FOLDER_OWNER')
+ if a.action=='recovery-origin':
+  from first58.bridge67 import body
+  sys.stdout.buffer.write(body(dict(schema='77',selected=str(root),root=str(repair78.catalog_origin(root)))));return
+ if a.action=='catalog':recovery_output(catalog(root,include_retired=not a.record),a.record);return
+ if a.action=='open-recovery':recovery_output(repair78.open_successor(root,a.expected),a.record);return
+ if a.action=='repair':recovery_output(repair78.repair(project,root,a.java,a.expected),a.record);return
+ if a.action=='migrate-recovery':
+  from first58.legacy_migration import promote
+  recovery_output(promote(project,root,a.expected,a.java),a.record);return
+ if a.action in {'run','launcher103'} and (root/'migration77').exists():raise ValueError('LEGACY_MIGRATION_REQUIRED')
+ s,key=old.settings(root)
  if a.action in {'auto-prepare156','auto-launch156'}:
   from first58 import automatic156
   try:
-   result=automatic156.prepare(project,root,a.input,a.clientmods,a.job,a.game,a.endpoint,a.side) if a.action=='auto-prepare156' else automatic156.launch(project,root,a.job,cert=a.cert,private_key=a.key,bind=a.bind,once=a.once)
+   result=automatic156.prepare(project,root,a.input,a.clientmods,a.job,a.game,a.endpoint,a.side,cert=a.cert,private_key=a.key,bind=a.bind) if a.action=='auto-prepare156' else automatic156.launch(project,root,a.job,cert=a.cert,private_key=a.key,bind=a.bind,once=a.once,autonomous=a.autonomous)
   except Exception as error:
    automatic156.failure(root,a.job,error);raise
   print(json.dumps(result,ensure_ascii=False));return
@@ -81,12 +119,6 @@ def main():
   print(json.dumps(first(project,root,a.client,a.server,a.label,a.ttl,a.game,a.endpoint,getattr(a,'ticket',None)),ensure_ascii=False));return
  if a.action in {'release-preview','release-author'}:
   print(json.dumps(publication79.run(project,root,a.client,a.server,a.label,a.ttl,getattr(a,'ticket',None),a.baseline),ensure_ascii=False));return
- if a.action=='catalog':
-  result=catalog(root)
-  try:result['repairPending']=repair78.inspect(root)
-  except Exception:result['repairPending']=False
-  print(json.dumps(result,ensure_ascii=False));return
- if a.action=='repair':print(json.dumps(repair78.repair(project,root,s['java']),ensure_ascii=False));return
  if a.action.startswith('tls-'):
   if a.action=='tls-status':result=https78.status(root)
   elif a.action=='tls-disable':result=https78.disable(root)

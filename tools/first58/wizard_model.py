@@ -33,12 +33,13 @@ def account_id(text):
     return str(value)
 
 def client_details(argv, profile, account=None, neoforge=None, auth_mode="ONLINE", dev_mods=""):
+    from .session61 import AUTH_MODES
     profile = safe(profile)
     if not profile.is_dir() or not (profile / 'mods').is_dir():
         raise SetupError('У клиента не найдена папка mods. Запусти установленный NeoForge через лаунчер.')
     if any(a.startswith(('-javaagent', '-agentlib', '-agentpath', '-Dfml.modFolders')) for a in argv):
         raise SetupError('Этот dev-запуск содержит agent или внешние папки модов. Открой мастер в обычном установленном клиенте.')
-    if auth_mode not in {'ONLINE','LOCAL_OFFLINE'}:raise SetupError('Неизвестный режим авторизации.')
+    if auth_mode not in AUTH_MODES:raise SetupError('Неизвестный режим авторизации.')
     if auth_mode=='ONLINE' and option(argv, '--accessToken').lower() in {'0', 'null', 'none', 'offline'}:
         raise SetupError('Нужен клиент с действующим входом в online-аккаунт через лаунчер.')
     captured_account = account_id(option(argv, '--uuid'))

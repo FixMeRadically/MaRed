@@ -1,5 +1,5 @@
 package com.fixmer.mared.technology.workspace;
-import com.fixmer.genesis.technology.editor.CodeSyntaxLexer;
+import com.fixmer.mared.gui2.framework.theme.MaredThemeRegistry;
 import com.fixmer.mared.Mared;import com.fixmer.mared.gui2.framework.screen.MaredScreen;import com.fixmer.mared.gui2.framework.components.editor.*;import com.fixmer.genesis.technology.workspace.*;
 import net.minecraft.client.Minecraft;import net.minecraft.client.gui.GuiGraphics;import net.minecraft.client.gui.components.*;import net.minecraft.client.gui.screens.*;import net.minecraft.network.chat.Component;
 import java.util.*;import java.util.concurrent.*;import java.nio.charset.StandardCharsets;
@@ -28,7 +28,32 @@ public final class WorkspaceScreen112 extends MaredScreen {
   if(queuedProject!=null){project=queuedProject;queuedProject=null;active="";fileRows=List.of();metadata=Map.of();attach();view();}else if(queuedFile!=null){String id=queuedFile,p=queuedPath;queuedFile=null;attach();read(p,id);}else{attach();if(remoteReload&&draft()!=null){remoteReload=false;reloadNow();}else refresh();}tick();
  }
  private void changed(){if(!updating&&editor!=null&&draft()!=null)draft().edit(editor.getValue());}
- private void attach(){if(editor==null)return;updating=true;try{var d=draft();if(d==null){editor.setValue("");editor.setEditable(false);return;}var doc=documents.computeIfAbsent(active,k->{var v=new EditorDocument();v.setValue(d.text());return v;});if(!doc.getValue().equals(d.text())){int l=doc.cursorLine(),c=doc.cursorCol();doc.setValue(d.text());doc.setCursor(l,c);histories.computeIfAbsent(active,k->new EditorHistory()).clear();}var view=views.computeIfAbsent(active,k->new EditorView());view.setSpanResolver(new CodeSyntaxSpanResolver(CodeSyntaxLexer.languageFor(d.path()),false,0xFFDDDDDD));editor.attachDocument(doc,histories.computeIfAbsent(active,k->new EditorHistory()),view);}finally{updating=false;}}
+ private void attach() {
+  if (editor == null) return;
+  updating = true;
+  try {
+   var draft = draft();
+   if (draft == null) {
+    editor.setValue("");
+    editor.setEditable(false);
+    return;
+   }
+   var document = documents.computeIfAbsent(active, key -> new EditorDocument());
+   var history = histories.computeIfAbsent(active, key -> new EditorHistory());
+   if (!document.getValue().equals(draft.text())) {
+    int line = document.cursorLine(), column = document.cursorCol();
+    document.setValue(draft.text());
+    document.setCursor(line, column);
+    history.clear();
+   }
+   var view = views.computeIfAbsent(active, key -> new EditorView());
+   var theme = MaredThemeRegistry.active();
+   view.setSpanResolver(SpanResolver.forFile(draft.path(), false, theme.light, theme.text, view.spanResolver()));
+   editor.attachDocument(document, history, view);
+  } finally {
+   updating = false;
+  }
+ }
  private void send(String op,String path,String file,String text,long revision,String target,String role,String other,java.util.function.Consumer<Map<String,String>> done){
   try{boolean catalog=Set.of("CREATE","LIST").contains(op);client.send(WorkspaceClient112.request(op,catalog?"":project,path,file,text,revision,catalog?0:projectRevision,target,role,other),d->{if("DENIED".equals(d.get("result")))this.role="NONE";else if(d.containsKey("role"))this.role=d.get("role");if(d.containsKey("projectRevision"))projectRevision=Long.parseLong(d.get("projectRevision"));if(d.containsKey("store")){if(!store.isEmpty()&&!store.equals(d.get("store"))){notice="STORE_CHANGED";return;}store=d.get("store");}done.accept(d);});}catch(RuntimeException bad){client.result=text.getBytes(StandardCharsets.UTF_8).length>WorkspaceWire112.MAX_TEXT?"LIMIT":"INVALID";}
  }

@@ -13,7 +13,7 @@ public final class PaletteSettings152 implements MaredSettingsTab {
     public int accentColor(){return GenesisEditorVisuals.accent();}
     private List<Row> rows(){var result=new ArrayList<Row>();for(var direction:Direction.values())result.add(new Row(direction.id(),MaredLang.get(direction.key()),draft.directionColors152,direction.color&0xffffff));
         var theme=com.fixmer.mared.gui2.framework.theme.MaredThemeRegistry.active();
-        String[] keys={"background","panel","raised","text","muted","border"};int[] defaults={theme.bgScreen,theme.bgPanel,theme.bgPanelRaised,theme.text,theme.textDim,theme.border};
+        String[] keys={"background","panel","raised","text","muted","border","editor","folder_icon","file_icon"};int[] defaults={theme.bgScreen,theme.bgPanel,theme.bgPanelRaised,theme.text,theme.textDim,theme.border,GenesisEditorVisuals.paper(),GenesisEditorVisuals.folderIcon(),GenesisEditorVisuals.fileIcon()};
         for(int i=0;i<keys.length;i++)result.add(new Row(keys[i],MaredLang.get("mared.palette152."+keys[i]),draft.surfaceColors152,defaults[i]&0xffffff));return result;}
     public void render(GuiGraphics g,Font font,int x,int y,int w,int h,SettingsContext context,int mx,int my){
         var rows=rows();scroll=Math.max(0,Math.min(scroll,Math.max(0,(rows.size()+1)*28-h)));

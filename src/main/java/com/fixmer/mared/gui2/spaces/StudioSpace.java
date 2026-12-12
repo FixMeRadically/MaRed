@@ -9,14 +9,29 @@ import com.fixmer.mared.technology.editor.GenesisEditorVisuals;
 /** Thin host; the runtime session owns documents, workbench state and subscriptions. */
 public class StudioSpace implements MaredSpace,Disposable {
     private final SpaceId id;
+    private final StudioSession boundSession;
     private StudioSession session;
-    public StudioSpace(){this(SpaceId.STUDIO);}
-    public StudioSpace(SpaceId id){this.id=id;}
+
+    public StudioSpace() { this(SpaceId.STUDIO); }
+    public StudioSpace(SpaceId id) { this(id, null); }
+
+    public StudioSpace(SpaceId id, StudioSession session) {
+        this.id = id;
+        this.boundSession = session;
+    }
+
     @Override public SpaceId id(){return id;}
     @Override public String titleKey(){return "mared.space."+id.id();}
     @Override public int accentColor(){return id.direction145()==null?GenesisEditorVisuals.LOGIC:id.direction145().color;}
-    @Override public void onEnter(SpaceCameraState camera){if(RuntimeProvider.isInstalled()){session=RuntimeProvider.get().session();if(id.direction145()!=null)session.workbench().enterDirection145(id.direction145());}}
-    @Override public void onExit(){if(session!=null)session.workbench().suspended();session=null;}
+    @Override public void onEnter(SpaceCameraState camera) {
+        var runtime = boundSession == null ? RuntimeProvider.peek() : null;
+        session = runtime == null ? boundSession : runtime.session();
+        if (session != null && id.direction145() != null) session.workbench().enterDirection145(id.direction145());
+    }
+    @Override public void onExit() {
+        if (session != null) session.workbench().suspended();
+        session = null;
+    }
     @Override public void dispose(){onExit();}
     @Override public void tick(float dt){if(session!=null)session.workbench().tick(dt);}
     @Override public void render(MaredRenderContext ctx){

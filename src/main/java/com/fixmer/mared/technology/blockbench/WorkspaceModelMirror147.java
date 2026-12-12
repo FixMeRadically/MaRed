@@ -2,7 +2,7 @@ package com.fixmer.mared.technology.blockbench;
 
 import com.fixmer.genesis.technology.workspace.live122.WorkspaceScripts129;
 import com.fixmer.genesis.technology.creation.BlockbenchDocument146;
-import com.fixmer.mared.technology.workspace.live122.WorkspaceScreen122;
+import com.fixmer.mared.technology.workspace.live122.WorkspaceEditorSession;
 import com.fixmer.mared.gui2.runtime.RuntimeProvider;
 import net.minecraft.client.Minecraft;
 import net.neoforged.fml.loading.FMLPaths;
@@ -16,7 +16,7 @@ public final class WorkspaceModelMirror147 {
     private static boolean busy;
     private static long next=System.nanoTime();
     private WorkspaceModelMirror147(){}
-    public static void tick(WorkspaceScreen122 workspace){
+    public static void tick(WorkspaceEditorSession workspace){
         if(Minecraft.getInstance().screen instanceof DesktopBlockbenchScreen148)return;
         if(busy||System.nanoTime()-next<0)return;next=System.nanoTime()+3_000_000_000L;
         var context=workspace.context132();String source=context.getOrDefault("source132","");

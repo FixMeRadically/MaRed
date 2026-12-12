@@ -1,12 +1,20 @@
-@@ start|Start|Commands workbench 0.5.0|Current project, server and deployment workflows.|0.5.0 start server apply help
-Commands uses the standard project editor. Genesis selects directions; the sidebar selects sections. Servers has a separate folder context and real configuration pages. Applying a project prepares a release automatically. Commands belongs to Maps.
+@@ start|Start|Commands in MaRed 0.5.1|Editor, Explorer and server workflows.|genesis workspace editor help start server
+Choose a direction in Genesis. Sections and Explorer are on the left, open files are in the center, and Output is at the bottom. Press Ctrl+P to find a file and Ctrl+Shift+P to find an action. F1 opens this handbook. Press it again to return to the pane you were using.
 
-=> creation145|Directions
-=> server156|Server folder
-=> configs156|Configuration editing
-=> apply156|Apply and launch
+::: editor|Document tab, path and current line
+=> files|Explorer and files
+=> editor|Editor and shortcuts
+=> genesis051|Genesis scene controls
+=> permissions051|Workspace devices and permissions
+=> server156|Choose the server folder
+=> configs156|Server and mod settings
+=> apply156|Apply a project to the server
 
 @@ files|Projects|Files and folders|Create, rename, copy, delete and restore entries.|file folder rename delete restore copy paste
+
+::: explorer|An expanded branch and its selected file
+Click a file in the tree to open it. Use the up control or Alt+Up to select the parent folder. Click a part of the path to jump to it. Hover over a clipped label to read it inside Explorer. In the file picker, Ctrl+L edits the address and Ctrl+F filters the current folder.
+
 ## Search and keyboard
 The centered editable search field sits below menus and Run. Click the field and start typing. Five modes and matching files/results appear below the same field. Clicking a mode or pressing Tab changes the mode while retaining your query. Arrows select results, Enter opens, Esc closes.
 
@@ -52,6 +60,10 @@ The bottom log panel offers the same search, filters, text selection, copy, clea
 Click logs to focus them. Ctrl+F searches logs, Ctrl+A selects visible entries and Ctrl+C copies selected text or all visible entries. When the log search field has focus, those keys edit that field. Esc closes log search/filter UI. The compact header uses E (export), X (clear), C (copy), / (search), F (filters). Long lines are clipped to the viewport visually; copying/export preserves stored text. History is bounded by the configured capacity, and runner output remains bounded independently.
 
 @@ editor|Editor|Workspace and navigation|Panels, document tabs, focus and visual settings.|workspace editor panels resize search undo settings
+
+::: editor|An open document and the highlighted current line
+The arrows beside the tabs scroll through open documents. The path is shown below the tabs. A dot marks unsaved edits, and Ctrl+S saves the file. Custom colors includes the editor surface and the folder and file icons.
+
 ## Panels and context
 The Logic rail and project explorer are on the left, code in the center, logs at the bottom, and Help in a separate window or right panel. Drag dividers to allocate space; collapsing a panel does not delete its content. Compact widths can move menus into overflow.
 
@@ -194,7 +206,7 @@ Choose an installed folder with server.properties. The remembered folder scopes 
 Mod configurations scan config, defaultconfigs and the selected world serverconfig. Groups use folder/filename prefixes rather than claiming perfect modId mapping. Voicechat remains here and is not duplicated as a Minecraft setting. Server settings discover server.properties and access lists. Simple properties/INI/CFG/TOML and JSON scalars use parameter lists; booleans toggle on click. Complex YAML, JSON arrays and multiline TOML use the raw file editor. Unsaved edits persist as file-bound drafts when leaving the screen. Saves compare the original hash and create a backup; symlinks and scope escapes are refused. Full third-party configuration schema validation is not claimed.
 
 @@ apply156|Build|Apply and launch|Automatic publication for a locally managed server.|0.5.0 156 server apply configuration
-Select the managed server folder and configure reachable endpoint addresses if needed. Leave both PEM fields blank for automatic certificate generation. Preparation starts the managed server automatically if it is stopped. Save the project and Apply to selected server: Gradle build, verified snapshot, automatic release label, complete initial side sets and signed successor are prepared. If multiple mod artifacts exist, choose the correct JAR. The remembered project side can be client, server or both. Launch connects the owner to the ready server if necessary and authorizes the existing participant offer and commits only after accepting participants prepare. Then the existing controller handles save/stop/install/restart/readiness. Uncertain commits are not blindly replayed. Job receipts live under automatic156. This full client/server automation is owner-local; remote-only JAR application and legacy offline client rollout retain their documented limits.
+Select the managed server folder and set the network addresses once. Click Apply to selected server. MaRed builds the project, signs the release and hands it to the controller. Choose the artifact when the build yields several mod JARs. An empty server keeps serving the current release while waiting for players. Players choose whether to install. The controller saves the world, restarts and admits the players who are ready. The deployment screen shows progress and offers cancellation while the server is waiting.
 
 For gradlew runClient/IDE, the client input uses the packaged MaRed JAR and standalone JARs reported by the NeoForge loaded-mod list. An empty run/mods is allowed. Build MaRed itself with gradlew jar first. Other development mods backed only by class directories or virtual nested paths require standalone packaging. Temporary input does not install files into the active run/mods. Authoring from IDE does not add automatic installation or restart of the IDE/Gradle session; use a normal managed client to validate client rollout.
 
@@ -203,3 +215,16 @@ HTTPS 159: MaRed generates a private publisher-rooted certificate and server key
 @@ changes156|Version|Changes in 0.5.0|Server context, automatic publication and semantic icons.|0.5.0 156 server apply configuration
 MaRed is now 0.5.0. Minecraft, NeoForge and core compatibility versions are unchanged. Server pages edit real scoped files, per-release staging and labels are automatic, icons distinguish sections, and Scripts/Commands help includes the current server workflow. Passing a build does not prove arbitrary mod compatibility or native lifecycle acceptance.
 
+@@ genesis051|Navigation|Genesis scene|Choose a direction and move around the orbit.|3d genesis camera mouse zoom reset
+::: genesis|Genesis overview
+Click an object or its entry on the left to open that direction. Hold the left mouse button and drag. The near side of the orbit follows the mouse. Use the wheel to zoom and Home to restore the default view. F4 brings you to the workbench. Tab or the arrow keys move focus, and Enter opens the focused entry.
+
+=> start|Return to the workbench
+
+@@ permissions051|Server|Approve devices and grant roles|Where players copy requests and where the owner grants roles.|offline uuid maop rights permissions device trust workspace lan
+::: permissions|Owner permissions panel
+In offline mode, join the server and open Workspace → Server permissions. Wait for the device check, then copy the approval request and send it to the owner. A server that verifies Minecraft accounts uses the player's UUID.
+
+The owner opens Servers → Permissions → Manage server folder, checks the selected folder and selects Approve device from clipboard. A LAN host can choose Current world. The player's UUID appears in the role field after approval. Grant the Workspace role to let the player create shared Workspaces. Joining an existing room requires an invitation from its author.
+
+=> server156|Choose and start the server folder

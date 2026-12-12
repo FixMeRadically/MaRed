@@ -3,186 +3,102 @@ package com.fixmer.mared.gui2.framework.components.editor;
 import java.util.ArrayDeque;
 import java.util.Deque;
 
-/**
- * История undo/redo как список дельт.
- *
- * 0.3.1 (audit #67):
- *   Раньше хранила полный снимок документа на каждую edit-операцию.
- *   На 100 KB-скрипте 100 undo-шагов — ~10 MB string content + GC на
- *   каждый keystroke.
- *
- *   Теперь хранит Edit (startLine, startCol, removed, inserted).
- *   Плюс coalescing: набор "hello" даёт одну undo-запись, а не пять.
- *
- * Публичный контракт:
- *   history.record(edit)             — атомарная запись (paste, replace).
- *   history.recordCoalescible(edit)  — попытаться смержить с предыдущей
- *                                      (набор, backspace, forward delete).
- *   history.undo(doc)                — откатить, вернуть true/false.
- *   history.redo(doc)                — повторить.
- *   history.clear()                  — сброс (setValue).
- *
- * Коалесинг работает только для однострочных операций в пределах
- * COALESCE_WINDOW_MS. Многострочные (paste, insertNewLine, merge lines)
- * всегда atomic.
- */
+/** Bounded undo/redo for one document. Only adjacent short typing and deletion edits merge. */
 public final class EditorHistory {
-
-    private static final int  MAX_UNDO = 500;
+    private static final int MAX_UNDO = 500;
     private static final long MAX_RETAINED_CHARS = 8L * 1024 * 1024;
+    private static final int MAX_MERGED_CHARS = 4096;
+    private static final long COALESCE_WINDOW_NANOS = 500_000_000L;
+
+    private final Deque<Edit> undoStack = new ArrayDeque<>();
+    private final Deque<Edit> redoStack = new ArrayDeque<>();
     private long retainedCharacters;
-    private static long size(Edit e) { return (long) e.removedText().length() + e.insertedText().length(); }
-    private void discardRedo() { for (Edit e : redoStack) retainedCharacters -= size(e); redoStack.clear(); }
-    private void trim() {
-        // Keep the latest operation undoable even for an unusually large external edit.
-        while (undoStack.size() > MAX_UNDO || undoStack.size() > 1 && retainedCharacters > MAX_RETAINED_CHARS)
-            retainedCharacters -= size(undoStack.removeLast());
-    }
-    public long retainedCharacters() { return retainedCharacters; }
-    private static final long COALESCE_WINDOW_NANOS = 500_000_000L; // 500ms
+    private long lastRecordNanos;
+    private boolean groupOpen;
 
-    private final Deque<Edit> undoStack = new ArrayDeque<>(MAX_UNDO);
-    private final Deque<Edit> redoStack = new ArrayDeque<>(MAX_UNDO);
-
-    private long lastRecordNanos = 0L;
-
-    // ============================================================
-    //  Record
-    // ============================================================
-
-    /** Атомарная запись. Сбрасывает redo. */
-    public void record(Edit e) {
-        if (e == null || e.isEmpty()) return;
-
-        undoStack.push(e);
-        retainedCharacters += size(e);
-        discardRedo();
-        trim();
-        lastRecordNanos = 0L; // Atomic edits never merge with later typing/deletion.
+    public void record(Edit edit) {
+        if (edit == null || edit.isEmpty()) return;
+        add(edit);
+        finishGroup();
     }
 
-    /**
-     * Попытаться смержить с предыдущей записью.
-     * Если окно коалесинга истекло или операция несовместима —
-     * ведёт себя как record().
-     */
-    public void recordCoalescible(Edit e) {
-        if (e == null || e.isEmpty()) return;
-
+    public void recordCoalescible(Edit edit) {
+        if (edit == null || edit.isEmpty()) return;
         long now = System.nanoTime();
-        boolean withinWindow = (now - lastRecordNanos) < COALESCE_WINDOW_NANOS;
-
-        Edit prev = undoStack.peek();
-        if (withinWindow && prev != null && canCoalesce(prev, e)) {
-            undoStack.pop(); retainedCharacters -= size(prev);
-            Edit merged = merge(prev, e);
-            undoStack.push(merged); retainedCharacters += size(merged);
-            discardRedo(); trim();
-            lastRecordNanos = now;
-            return;
+        Edit previous = undoStack.peek();
+        if (groupOpen && now - lastRecordNanos < COALESCE_WINDOW_NANOS && previous != null) {
+            Edit combined = merge(previous, edit);
+            if (combined != null) {
+                retainedCharacters -= undoStack.pop().size();
+                edit = combined;
+            }
         }
-
-        record(e);
+        add(edit);
+        groupOpen = true;
         lastRecordNanos = now;
     }
 
-    // ============================================================
-    //  Undo / Redo
-    // ============================================================
-
-    public boolean undo(EditorDocument doc) {
-        if (undoStack.isEmpty()) return false;
-        Edit e = undoStack.pop();
-        doc.revertEdit(e);
-        redoStack.push(e);
-        lastRecordNanos = 0L;
+    boolean apply(EditorDocument document, Edit edit, boolean coalescible) {
+        if (!document.replay(edit, false)) return false;
+        if (coalescible) recordCoalescible(edit);
+        else record(edit);
         return true;
     }
 
-    public boolean redo(EditorDocument doc) {
-        if (redoStack.isEmpty()) return false;
-        Edit e = redoStack.pop();
-        doc.applyEdit(e);
-        undoStack.push(e);
-        lastRecordNanos = 0L;
+    void finishGroup() { groupOpen = false; }
+
+    private void add(Edit edit) {
+        while (!redoStack.isEmpty()) retainedCharacters -= redoStack.pop().size();
+        undoStack.push(edit);
+        retainedCharacters += edit.size();
+        // Keep at least the most recent edit, even for a large paste or replacement.
+        while (undoStack.size() > MAX_UNDO || undoStack.size() > 1 && retainedCharacters > MAX_RETAINED_CHARS)
+            retainedCharacters -= undoStack.removeLast().size();
+    }
+
+    public boolean undo(EditorDocument document) { return replay(document, true); }
+    public boolean redo(EditorDocument document) { return replay(document, false); }
+
+    private boolean replay(EditorDocument document, boolean undo) {
+        finishGroup();
+        Deque<Edit> source = undo ? undoStack : redoStack;
+        Edit edit = source.peek();
+        if (edit == null || !document.replay(edit, undo)) return false;
+        (undo ? redoStack : undoStack).push(source.pop());
         return true;
     }
 
     public void clear() {
         undoStack.clear();
         redoStack.clear();
-        lastRecordNanos = 0L;
-        retainedCharacters = 0L;
+        retainedCharacters = 0;
+        finishGroup();
     }
 
+    public long retainedCharacters() { return retainedCharacters; }
     public int undoSize() { return undoStack.size(); }
     public int redoSize() { return redoStack.size(); }
 
-    // ============================================================
-    //  Coalescing
-    // ============================================================
+    private static Edit merge(Edit previous, Edit next) {
+        if (previous.startLine() != next.startLine() || previous.size() + next.size() > MAX_MERGED_CHARS
+            || !previous.isSingleLine() || !next.isSingleLine()) return null;
 
-    private static boolean canCoalesce(Edit prev, Edit next) {
-        // Многострочные — никогда.
-        if (!prev.isSingleLine() || !next.isSingleLine()) return false;
-
-        // Insert + Insert
-        if (prev.isPureInsert() && next.isPureInsert()) {
-            if (prev.startLine() != next.startLine()) return false;
-            int prevEndCol = prev.startCol() + prev.insertedText().length();
-            return next.startCol() == prevEndCol;
+        int previousCol = previous.startCol();
+        int nextCol = next.startCol();
+        if (previous.isPureInsert() && next.isPureInsert()
+            && nextCol == previousCol + previous.insertedText().length()) {
+            return combine(previous, next, previousCol, "", previous.insertedText() + next.insertedText());
         }
-
-        // Delete + Delete
-        if (prev.isPureDelete() && next.isPureDelete()) {
-            if (prev.startLine() != next.startLine()) return false;
-
-            // Backspace: next.startCol + next.removed.length == prev.startCol
-            if (prev.startCol() == next.startCol()
-                    + next.removedText().length()) {
-                return true;
-            }
-            // Forward delete: same position
-            if (prev.startCol() == next.startCol()) {
-                return true;
-            }
-            return false;
-        }
-
-        return false;
+        if (!previous.isPureDelete() || !next.isPureDelete()) return null;
+        if (previousCol == nextCol + next.removedText().length())
+            return combine(previous, next, nextCol, next.removedText() + previous.removedText(), "");
+        if (previousCol == nextCol)
+            return combine(previous, next, previousCol, previous.removedText() + next.removedText(), "");
+        return null;
     }
 
-    private static Edit merge(Edit prev, Edit next) {
-        // Insert + Insert: пред = (L, C), вставка = prev.text + next.text
-        if (prev.isPureInsert() && next.isPureInsert()) {
-            return new Edit(
-                prev.startLine(), prev.startCol(),
-                "",
-                prev.insertedText() + next.insertedText(),
-                prev.cursorBeforeLine(), prev.cursorBeforeCol(),
-                next.cursorAfterLine(), next.cursorAfterCol()
-            );
-        }
-
-        // Backspace: prev перед next, объединяем по next.startCol
-        if (prev.startCol() == next.startCol()
-                + next.removedText().length()) {
-            return new Edit(
-                next.startLine(), next.startCol(),
-                next.removedText() + prev.removedText(),
-                "",
-                prev.cursorBeforeLine(), prev.cursorBeforeCol(),
-                next.cursorAfterLine(), next.cursorAfterCol()
-            );
-        }
-
-        // Forward delete: prev и next в одной позиции
-        return new Edit(
-            prev.startLine(), prev.startCol(),
-            prev.removedText() + next.removedText(),
-            "",
-            prev.cursorBeforeLine(), prev.cursorBeforeCol(),
-            next.cursorAfterLine(), next.cursorAfterCol()
-        );
+    private static Edit combine(Edit first, Edit last, int column, String removed, String inserted) {
+        return new Edit(first.startLine(), column, removed, inserted,
+            first.cursorBeforeLine(), first.cursorBeforeCol(), last.cursorAfterLine(), last.cursorAfterCol());
     }
 }

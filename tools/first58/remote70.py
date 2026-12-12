@@ -8,7 +8,7 @@ from .auth89 import AuthError
 from .common import safe,atomic,json_read,json_write,inventory,sha,clone
 from .bridge67 import read as read_signed,write as write_signed
 from .capture import read_client
-from .session61 import consume,for_mode
+from .session61 import consume,for_mode,AUTH_MODES
 from .wizard_model import client_details,SetupError
 from .runtime import core_classpath
 from .desktop66 import live_client_snapshot
@@ -25,7 +25,7 @@ FIELDS={'schema','request','pid','birth','profile','account','neoforge','cache',
 def request(folder):
  r=json_read(folder/'request70.json',16384)
  if set(r) not in (FIELDS,FIELDS|{'auth89'}) or 'auth89' in r and r['auth89'] is not True or r['schema']!=70 or str(uuid.UUID(r['request']))!=r['request'] or type(r['pid']) is not int or not 0<r['pid']<=0xffffffff or type(r['birth']) is not int or r['birth']<=0:raise ValueError('REMOTE70_REQUEST')
- if r['authMode'] not in {'ONLINE','LOCAL_OFFLINE'} or not re.fullmatch(r'21\.1\.[0-9]{1,6}',r['neoforge']):raise ValueError('REMOTE70_REQUEST')
+ if r['authMode'] not in AUTH_MODES or r['authMode']=='DEVICE_OFFLINE' and r.get('auth89') is not True or not re.fullmatch(r'21\.1\.[0-9]{1,6}',r['neoforge']):raise ValueError('REMOTE70_REQUEST')
  for name in ('profile','cache','candidate'):
   if not isinstance(r[name],str) or len(r[name])>4096 or not Path(r[name]).is_absolute():raise ValueError('REMOTE70_REQUEST')
  uuid.UUID(r['account']);return r
@@ -94,6 +94,8 @@ REASONS={
  'REMOTE70_SOURCE_EXIT':'Исходный клиент не завершился штатно. Новая игра не запускается.',
  'REMOTE70_MANAGED':'Эта игра уже имеет владельца. Первый переход выполняется из обычного клиента.',
  'REMOTE70_OFFLINE':'Локальный offline разрешён только для localhost/127.0.0.1/[::1].',
+ 'CONTROL73_DEVICE_REQUIRED':'Для этого сервера нужно согласиться на обновление в игре с доверенного устройства.',
+ 'REMOTE70_DEVICE_JOIN':'Сервер не подтвердил ключ устройства после входа. Проверь доверие устройства и открой восстановление установки.',
  'REMOTE70_CANDIDATE':'Проверка пакета или его актуальности не прошла. Открой сетевую панель и проверь выпуск заново.',
  'REMOTE70_PACKAGE_CHANGED':'Подготовленный пакет изменился. Установка остановлена.',
  'REMOTE70_NATIVE_PROBE':'Windows не подтвердила управление деревом процессов. Исходный клиент не закрыт.',
@@ -143,7 +145,7 @@ class Worker:
    raise ValueError('REMOTE70_LAUNCH_PROFILE') from error
   self.spec={'clientCommand':details['argv']};self.account=account;self.source=safe(profile);self.baseline=files(profile/'mods');self.info=self.verify_remote()
   from .bootstrap76 import ApplyLease76
-  self.apply_lease76=ApplyLease76(r['cache'],self.account,self.info['game'],self.info['endpoint'])
+  self.apply_lease76=ApplyLease76(r['cache'],self.account,self.info['game'],self.info['endpoint'],self.info.get('distribution'))
   if r['authMode']=='LOCAL_OFFLINE' and self.info['game'].rsplit(':',1)[0] not in {'localhost','127.0.0.1','[::1]'}:raise ValueError('REMOTE70_OFFLINE')
   if self.source==self.folder or self.source in self.folder.parents or self.folder in self.source.parents:raise ValueError('REMOTE70_SOURCE_CHANGED')
   self.root.mkdir();(self.root/'generations').mkdir();self.key=secrets.token_bytes(32);atomic(self.root/'channel.key',self.key,new=True);self.state('PREPARING')
@@ -269,6 +271,9 @@ class Worker:
   expected=promote_remote_mods(profile,self.staged_mods,self.info,self.approved,self.id)
   self.config={'run':self.id,'account':self.account,'game':self.info['game'],'inventory':expected,'minecraft':'1.21.1','neoforge':self.r['neoforge'],'devHash':self.spec.get('devSnapshot',{}).get('hash','none')}
   if self.r.get('auth89') is True:self.config['authMode']=self.r['authMode']
+  if self.r.get('authMode')=='DEVICE_OFFLINE' and (self.root/'control73.cfg').is_file():
+   from .control73 import device_binding
+   self.config.update(device_binding(self))
   write_signed(self.root/'session70',self.key,self.config);write_signed(profile/'remote70.marker',self.key,self.config);profile.rename(self.root/'generations/client-1')
   if dev:
    frozen=safe(self.root/'generations/client-1/.genesis-dev62')
@@ -317,6 +322,7 @@ class Worker:
    result=self.status() if command else None
    if result and all(result[k]==command[k] for k in ('sequence','request')):
     if result['phase']=='WORLD_FRAME_READY':self.world_ready119=True;notify('WORLD_READY');self.command('FOCUS');return True
+    if result['phase']=='DEVICE_JOIN_REFUSED':raise ValueError('REMOTE70_DEVICE_JOIN')
     if result['phase'] in {'JOIN_FAILED','JOIN_BUSY'}:failures+=1;next_try=time.monotonic()+min(8,2**min(failures,3));command=None
    if command is None and time.monotonic()>=next_try:
     try:

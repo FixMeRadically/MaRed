@@ -4,7 +4,7 @@ from pathlib import Path
 import copy,json,os,subprocess,sys,tempfile,unittest,uuid
 from unittest.mock import Mock,patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'tools'))
-from first58 import dedicated77 as r,dedicated74 as b
+from first58 import dedicated77 as r,dedicated74 as b,repair78
 from first58.dedicated75 import History75
 from first58.bridge67 import read,write
 from first58.common import inventory,sha,json_write
@@ -124,6 +124,79 @@ class Recovery77(unittest.TestCase):
    run.assert_not_called()
  def test_successor_folder_is_recoverable_from_old_root_catalog(self):
   self.recover();self.assertEqual(r.catalog(self.root)['successor'],str(self.target))
+ def test_registered_copy_can_be_selected_after_lost_response(self):
+  self.recover()
+  with (patch.object(b,'tree',side_effect=AssertionError('selection rehashed the world')),
+        patch.object(r,'inventory',side_effect=AssertionError('selection rehashed the mods'))):
+   view=r.catalog(self.root,include_retired=False)
+   self.assertEqual(view['successorState'],'READY')
+   opened=repair78.open_successor(self.root,view['successorTicket'])
+  self.assertEqual(opened['root'],str(self.target))
+  self.assertEqual(opened['generation'],0)
+  self.assertFalse((self.target/'started74').exists())
+ def test_registered_copy_is_discovered_after_archiving_old_generations(self):
+  self.recover()
+  (self.root/'generations').rename(self.root/'archived-generations')
+  view=r.catalog(self.root,include_retired=False)
+  self.assertEqual(view['successorState'],'READY')
+  self.assertEqual(repair78.open_successor(self.root,view['successorTicket'])['root'],str(self.target))
+ def test_archived_source_settings_cannot_be_replaced(self):
+  self.recover()
+  view=r.catalog(self.root,include_retired=False)
+  (self.root/'generations').rename(self.root/'archived-generations')
+  json_write(self.root/'settings.json',dict(self.s,level='different-world'))
+  with self.assertRaisesRegex(ValueError,'SETTINGS_CHANGED'):
+   repair78.open_successor(self.root,view['successorTicket'])
+ def test_interruption_after_claim_keeps_registration_resumable(self):
+  ticket=self.row()['ticket']
+  def interrupted(path,key,fields):
+   if path==self.target/'recovery77.ready':raise OSError('interrupted before registration')
+   return write(path,key,fields)
+  with patch.object(repair78,'write',side_effect=interrupted):
+   with self.assertRaises(OSError):self.recover(ticket=ticket)
+  view=r.catalog(self.root)
+  self.assertEqual(view['successorState'],'PENDING')
+  with self.assertRaisesRegex(ValueError,'INCOMPLETE_RECOVERY'):
+   repair78.open_successor(self.root,view['successorTicket'])
+  with patch.object(b,'copy_tree',side_effect=AssertionError('world was recopied')):
+   copy=repair78.repair(self.root,self.root,Path('java'),view['successorTicket'])
+  self.assertEqual(copy['root'],str(self.target))
+  self.assertFalse((self.target/'import77.pending').exists())
+  self.assertFalse((self.target/'started74').exists())
+  self.assertEqual(r.catalog(self.root)['successorState'],'READY')
+ def test_stale_successor_selection_is_refused(self):
+  self.recover()
+  token=r.catalog(self.root)['successorTicket']
+  path=self.root/'recovered77'
+  claim=read(path,self.key)
+  write(path,self.key,dict(claim,ticket='d'*64))
+  with self.assertRaisesRegex(ValueError,'SELECTION_CHANGED'):
+   repair78.open_successor(self.root,token)
+ def test_invalid_target_registration_has_no_open_or_retry_copy(self):
+  self.recover()
+  target_settings,target_key=b.settings(self.target)
+  write(self.target/'recovery77.ready',target_key,dict(schema='77',run=target_settings['run'],ticket='f'*64))
+  view=r.catalog(self.root)
+  self.assertEqual(view['successorState'],'CHECK_REQUIRED')
+  self.assertEqual(view['successorCode'],'RECOVERY78_READY_CONFLICT')
+  self.assertEqual(view['successorTicket'],'')
+  self.assertFalse(any(row['eligible'] for row in view['rows']))
+ def test_catalog_record_preserves_json_compatibility(self):
+  from first58.control73 import decode
+  cli=Path(__file__).resolve().parents[2]/'tools/dedicated_server75.py'
+  command=[sys.executable,str(cli),str(self.root),'catalog',str(self.root)]
+  view=json.loads(subprocess.check_output(command))
+  record=decode(subprocess.check_output([*command,'--record']))
+  self.assertEqual(record['run'],view['run'])
+  self.assertEqual(record['root'],str(self.root))
+  self.assertEqual(record['successorState'],'NONE')
+  self.assertIn(view['rows'][0]['ticket'],record['rows'])
+ def test_recovery_only_rechecks_the_selected_generation(self):
+  self.add_generation(1,True)
+  ticket=self.row()['ticket']
+  with patch.object(r,'selection',wraps=r.selection) as checked:
+   self.recover(g=1,ticket=ticket)
+  self.assertEqual([call.args[3] for call in checked.call_args_list],[1])
  def test_partial_recovery_owner_constructor_cannot_start(self):
   def broken(*a,**kw):self.init_model(*a,**kw);raise ValueError('COPY_FAIL')
   with patch.object(r,'initialize',broken):

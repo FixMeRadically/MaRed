@@ -8,7 +8,12 @@ public final class CollaborativeDocument121 {
     public static final int MAX_NODES=200_000, MAX_BATCH=4096;
     public record Id(UUID actor,long clock) implements Comparable<Id> {
         public Id { Objects.requireNonNull(actor);if(clock<0)throw new IllegalArgumentException("CLOCK"); }
-        @Override public int compareTo(Id b){int c=Long.compare(clock,b.clock);return c!=0?c:actor.toString().compareTo(b.actor.toString());}
+        @Override public int compareTo(Id other) {
+            int order=Long.compare(clock,other.clock);
+            if(order!=0)return order;
+            order=Long.compareUnsigned(actor.getMostSignificantBits(),other.actor.getMostSignificantBits());
+            return order!=0?order:Long.compareUnsigned(actor.getLeastSignificantBits(),other.actor.getLeastSignificantBits());
+        }
     }
     public static final Id ROOT=new Id(new UUID(0,0),0);
     public record Insert(Id id,Id after,int codepoint) {
@@ -41,22 +46,66 @@ public final class CollaborativeDocument121 {
         for(var i:nodes.values())if(!i.after.equals(ROOT)&&!nodes.containsKey(i.after))throw new IllegalArgumentException("DEPENDENCY");
         if(!nodes.keySet().containsAll(s.deleted))throw new IllegalArgumentException("DELETE");deleted.addAll(s.deleted);revision=s.revision;
     }
+    /** An independent editable copy of this validated document. */
+    public synchronized CollaborativeDocument121 copy() {
+        var copy=new CollaborativeDocument121();
+        copy.nodes.putAll(nodes);
+        copy.deleted.addAll(deleted);
+        copy.revision=revision;
+        copy.clock=clock;
+        copy.visibleCache148=visibleCache148;
+        copy.positionCache148=positionCache148;
+        copy.textCache148=textCache148;
+        copy.snapshotCache148=snapshotCache148;
+        return copy;
+    }
     /** A durable ACK must contain the exact inserts and deletion tombstones of the acknowledged batch. */
     public synchronized boolean containsBatch150(Batch batch){for(var insert:batch.inserts)if(!insert.equals(nodes.get(insert.id)))return false;return deleted.containsAll(batch.deletes);}
-    public synchronized boolean apply(Batch batch){
-        var next=new HashMap<>(nodes);boolean changed=false;
-        for(var i:batch.inserts){
-            var prior=next.get(i.id);
-            if(prior!=null){if(!prior.equals(i))throw new IllegalArgumentException("ID_REUSED");continue;}
-            if(!i.after.equals(ROOT)&&!next.containsKey(i.after))throw new IllegalArgumentException("DEPENDENCY");
-            next.put(i.id,i);changed=true;
+    public synchronized boolean apply(Batch batch) {
+        // Validate the whole batch before changing the live document. Only newly touched
+        // IDs are kept in temporary collections, independent of document/history size.
+        var inserts = new HashMap<Id, Insert>();
+        for (var insert : batch.inserts) {
+            var prior = nodes.get(insert.id);
+            if (prior == null) prior = inserts.get(insert.id);
+            if (prior != null) {
+                if (!prior.equals(insert)) throw new IllegalArgumentException("ID_REUSED");
+                continue;
+            }
+            if (!insert.after.equals(ROOT) && !nodes.containsKey(insert.after)
+                    && !inserts.containsKey(insert.after)) {
+                throw new IllegalArgumentException("DEPENDENCY");
+            }
+            inserts.put(insert.id, insert);
         }
-        if(next.size()>MAX_NODES)throw new IllegalArgumentException("LIMIT");
-        var tombstones=new HashSet<>(deleted);
-        for(var id:batch.deletes){if(!next.containsKey(id))throw new IllegalArgumentException("DEPENDENCY");changed|=tombstones.add(id);}
-        if(changed){if(revision==Long.MAX_VALUE)throw new IllegalArgumentException("LIMIT");nodes.clear();nodes.putAll(next);deleted.clear();deleted.addAll(tombstones);revision++;invalidate148();for(var i:batch.inserts)clock=Math.max(clock,i.id.clock);}
-        return changed;
+        if (nodes.size() + inserts.size() > MAX_NODES) throw new IllegalArgumentException("LIMIT");
+        var deletes = new HashSet<Id>();
+        for (var id : batch.deletes) {
+            if (!nodes.containsKey(id) && !inserts.containsKey(id)) {
+                throw new IllegalArgumentException("DEPENDENCY");
+            }
+            if (!deleted.contains(id)) deletes.add(id);
+        }
+        if (inserts.isEmpty() && deletes.isEmpty()) return false;
+        if (revision == Long.MAX_VALUE) throw new IllegalArgumentException("LIMIT");
+
+        nodes.putAll(inserts);
+        deleted.addAll(deletes);
+        for (var id : inserts.keySet()) clock = Math.max(clock, id.clock());
+        revision++;
+        invalidate148();
+        return true;
     }
+
+    public synchronized long maxClock() {
+        return clock;
+    }
+
+    synchronized int journalNodeBytes() {
+        // Each insertion stores two IDs and a code point. Each tombstone stores one ID.
+        return nodes.size()*52+deleted.size()*24;
+    }
+
     private List<Id> ordered(boolean visible){
         var children=new HashMap<Id,List<Id>>();for(var i:nodes.values())children.computeIfAbsent(i.after,k->new ArrayList<>()).add(i.id);
         children.values().forEach(x->x.sort(Comparator.reverseOrder()));var stack=new ArrayDeque<Id>();var result=new ArrayList<Id>();

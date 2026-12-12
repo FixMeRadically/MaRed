@@ -1,40 +1,238 @@
 package com.fixmer.mared.technology.workspace.live122;
+
+import com.fixmer.genesis.technology.workspace.live122.WorkspaceRoster;
+import com.fixmer.genesis.technology.workspace.live122.WorkspaceRoster.Player;
 import com.fixmer.mared.gui2.framework.screen.MaredScreen;
-import net.minecraft.client.gui.GuiGraphics;import net.minecraft.client.gui.components.*;import net.minecraft.network.chat.Component;
-import java.util.*;
-/** Vertical player list: invite/remove and independent rights controls on each row. */
+import com.fixmer.mared.technology.editor.GenesisEditorVisuals;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.Tooltip;
+import net.minecraft.client.gui.screens.ConfirmScreen;
+import net.minecraft.network.chat.Component;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+
+import static com.fixmer.mared.technology.workspace.live122.WorkspaceScreen122.tr;
+
+/** The roster uses fixed row controls. Incoming updates keep search focus and pagination. */
 public final class WorkspaceMembers122 extends MaredScreen {
-    private final WorkspaceScreen122 previous;private Map<String,String> data;private EditBox query;private String filter="",notice="";private int page;private long refreshAt;private List<Player> visible=List.of();
-    private record Player(String id,String name,String role,boolean member,boolean pending,boolean online){}
-    public WorkspaceMembers122(WorkspaceScreen122 previous,Map<String,String> data){super(WorkspaceScreen122.tr("section_members"));this.previous=previous;this.data=data;}
-    private Button button(Component text,int x,int y,int w,Runnable action){return addRenderableWidget(WorkspaceButton131.builder(text,b->action.run()).bounds(x,y,w,20).build());}
-    private static final List<String> LIST_FIELDS=List.of("memberNames131","online","members","pending131","role");
-    private int contentWidth(){return Math.max(1,Math.min(850,width-24));}
-    private void refresh(){
-        if(previous.available())previous.send("VIEW",Map.of(),next->{
-            if(!"OK".equals(next.get("result"))){notice=next.getOrDefault("result","");return;}
-            boolean changed=LIST_FIELDS.stream().anyMatch(key->!Objects.equals(next.get(key),data.get(key)));
-            data=next;
-            // Periodic refreshes must not replace focused widgets when the list is unchanged.
-            if(changed&&minecraft.screen==this)rebuildWidgets();
+    private record Row(Button toggle, Button rights) {}
+    private final WorkspaceScreen122 previous;
+    private final List<Row> rows = new ArrayList<>();
+    private Map<String,String> snapshot;
+    private List<Player> players, visible = List.of();
+    private EditBox query;
+    private Button backPage, nextPage;
+    private int x, panelWidth, page, rowHeight;
+    private long refreshAt;
+    private boolean pending;
+    private String filter = "", notice = "";
+
+    public WorkspaceMembers122(WorkspaceScreen122 previous, Map<String,String> data) {
+        super(tr("section_members"));
+        this.previous = previous;
+        snapshot = Map.copyOf(data);
+        players = WorkspaceRoster.read(data);
+    }
+
+    private Button button(Component label,int x,int y,int w,Runnable action) {
+        return addRenderableWidget(WorkspaceButton131.builder(label,b -> action.run())
+                .bounds(x,y,Math.max(1,w),20).build());
+    }
+
+    @Override protected void init() {
+        previous.attachClient();
+        rows.clear();
+        panelWidth = Math.max(1,Math.min(780,width-24));
+        x = (width-panelWidth)/2;
+        button(tr("back"),x,Math.max(0,height-27),panelWidth,this::onClose);
+        if (width < 160 || height < 150) return;
+        query = addRenderableWidget(new EditBox(font,x,37,panelWidth,20,tr("player_search131")));
+        query.setValue(filter);
+        query.setHint(tr("player_search131"));
+        query.setMaxLength(64);
+        query.setResponder(text -> {
+            filter = text;
+            page = 0;
+            refill();
+        });
+        rowHeight = height < 222 ? 23 : 32;
+        int count = Math.max(1,(height-120)/rowHeight);
+        int rightsWidth = panelWidth < 290 ? 28 : 78;
+        for (int i=0; i<count; i++) {
+            final int slot = i;
+            int y = 64+i*rowHeight;
+            var membership = button(Component.empty(),x+panelWidth-rightsWidth-33,y,28,() -> toggle(player(slot)));
+            var rights = button(panelWidth<290 ? Component.literal("…") : tr("permissions131"),
+                    x+panelWidth-rightsWidth,y,rightsWidth,() -> edit(player(slot)));
+            rights.setTooltip(Tooltip.create(tr("permissions131")));
+            rows.add(new Row(membership,rights));
+        }
+        backPage = button(Component.literal("‹"),x,height-53,37,() -> {page--; updateRows();});
+        nextPage = button(Component.literal("›"),x+panelWidth-37,height-53,37,() -> {page++; updateRows();});
+        refill();
+    }
+
+    private Player player(int slot) {
+        int index = page*rows.size()+slot;
+        return index >= visible.size() ? null : visible.get(index);
+    }
+
+    private void refill() {
+        visible = WorkspaceRoster.filter(players,filter);
+        updateRows();
+    }
+
+    private void updateRows() {
+        if (rows.isEmpty()) return;
+        int pages = Math.max(1,(visible.size()+rows.size()-1)/rows.size());
+        page = Math.clamp(page,0,pages-1);
+        boolean owner = "OWNER".equals(snapshot.get("role"));
+        for (int i=0; i<rows.size(); i++) {
+            var row = rows.get(i);
+            var player = player(i);
+            boolean actionable = owner && player!=null && player.canManage() && !pending;
+            row.toggle.visible = row.rights.visible = player!=null;
+            row.toggle.active = row.rights.active = actionable;
+            if (player==null) continue;
+            row.toggle.setMessage(Component.literal(player.joined() ? "−" : player.invited() ? "×" : "+"));
+            row.toggle.setTooltip(Tooltip.create(tr(player.joined() ? "revoke" :
+                    player.invited() ? "cancel_invite131" : "invite131")));
+        }
+        backPage.active = page>0;
+        nextPage.active = page+1<pages;
+    }
+
+    private boolean actionable(Player player) {
+        return player!=null && player.canManage() && "OWNER".equals(snapshot.get("role"))
+                && !pending && previous.available();
+    }
+
+    private void toggle(Player player) {
+        if (!actionable(player)) return;
+        String target = player.id().toString();
+        if (player.joined()) {
+            var fields = mutation(Map.of("target",target,"role","NONE","prefix","","deny","","hidden",""),snapshot);
+            minecraft.setScreen(new ConfirmScreen(yes -> {
+                minecraft.setScreen(this);
+                if (yes) send("MEMBER",fields,this::complete);
+            },tr("revoke"),tr("revoke_confirm",player.name())));
+        } else if (player.invited()) {
+            send("CANCEL_INVITE131",Map.of("target",target),this::complete);
+        } else {
+            send("INVITE131",Map.of("target",target,"role","DEVELOPER","prefix","","deny","","hidden",""),this::complete);
+        }
+    }
+
+    private static Map<String,String> mutation(Map<String,String> fields, Map<String,String> base) {
+        var payload = new TreeMap<>(fields);
+        payload.put("rev",base.get("revision"));
+        if (base.containsKey("memberRev")) payload.put("memberRev",base.get("memberRev"));
+        return payload;
+    }
+
+    private void edit(Player player) {
+        if (!actionable(player)) return;
+        String uuid = player.id().toString();
+        send("RIGHTS131",Map.of("target",uuid),answer -> {
+            complete(answer);
+            if (!"OK".equals(answer.get("result")) || minecraft.screen!=this) return;
+            boolean member = Boolean.parseBoolean(answer.getOrDefault("targetMember",Boolean.toString(player.joined())));
+            boolean invited = !member && Boolean.parseBoolean(answer.getOrDefault("targetPending",Boolean.toString(player.invited())));
+            var form = new TreeMap<>(answer);
+            form.put("targetName131",player.name());
+            form.put("pending131",Boolean.toString(invited));
+            if (!member) form.put("submitLabel131",invited ? "update_invite131" : "invite_with_rights131");
+            minecraft.setScreen(new WorkspacePermissions131(this,form,(fields,result) -> {
+                var payload = new TreeMap<>(fields);
+                payload.put("target",uuid);
+                boolean cancel = payload.remove("cancel131")!=null;
+                send(cancel ? "CANCEL_INVITE131" : member ? "MEMBER" : "INVITE131",
+                        cancel ? Map.of("target",uuid) : member ? mutation(payload,answer) : payload,updated -> {
+                            complete(updated);
+                            result.accept(updated.getOrDefault("result","INVALID"));
+                        });
+            },previous::tickClient));
         });
     }
-    private void applyFilter(){filter=query.getValue();page=0;rebuildWidgets();}
-    @Override protected void init(){previous.attachClient();String input=query==null?filter:query.getValue();int w=contentWidth(),x=(width-w)/2;
-        int searchButtonWidth=Math.min(104,Math.max(20,w/3));
-        query=addRenderableWidget(new EditBox(font,x,42,Math.max(1,w-searchButtonWidth-6),20,WorkspaceScreen122.tr("player_search131")));
-        query.setValue(input);query.setHint(WorkspaceScreen122.tr("player_search131"));
-        button(WorkspaceScreen122.tr("find_players131"),x+w-searchButtonWidth,42,searchButtonWidth,this::applyFilter);
-        var names=new HashMap<String,String>();var online=new HashSet<String>();for(String row:data.getOrDefault("memberNames131","").split("\n")){String[] p=row.split("\\|",2);if(p.length==2)names.put(p[0],p[1]);}for(String row:data.getOrDefault("online","").split("\n")){String[] p=row.split("\\|",2);if(p.length==2){names.put(p[0],p[1]);online.add(p[0]);}}
-        var roles=new HashMap<String,String>();var pending=new HashSet<String>();for(String row:data.getOrDefault("members","").split("\n")){String[] p=row.split("\\|",2);if(p.length==2)roles.put(p[0],p[1]);}for(String row:data.getOrDefault("pending131","").split("\n")){String[] p=row.split("\\|",2);if(p.length==2){pending.add(p[0]);names.putIfAbsent(p[0],p[0]);}}
-        var ids=new HashSet<>(names.keySet());ids.addAll(roles.keySet());visible=ids.stream().map(id->new Player(id,names.getOrDefault(id,id),roles.getOrDefault(id,""),roles.containsKey(id),pending.contains(id),online.contains(id))).filter(p->p.name().toLowerCase(Locale.ROOT).contains(filter.toLowerCase(Locale.ROOT))).sorted(Comparator.comparing(Player::member).reversed().thenComparing(Player::name,String.CASE_INSENSITIVE_ORDER)).toList();
-        int rows=Math.max(1,(height-140)/38);int rightsWidth=w<300?30:76;page=Math.min(page,Math.max(0,(visible.size()-1)/rows));boolean owner="OWNER".equals(data.get("role"));for(int n=0;n<rows&&page*rows+n<visible.size();n++){Player player=visible.get(page*rows+n);int y=78+n*38;var membership=button(Component.literal(player.member()?"−":"+"),x+w-rightsWidth-36,y,30,()->toggle(player));membership.active=owner&&!player.role().equals("OWNER")&&!player.pending();membership.setTooltip(Tooltip.create(WorkspaceScreen122.tr(player.member()?"revoke":player.pending()?"invite_pending131":"invite131")));var rights=button(w<300?Component.literal("…"):WorkspaceScreen122.tr("permissions131"),x+w-rightsWidth,y,rightsWidth,()->permissions(player));rights.active=owner&&!player.role().equals("OWNER");rights.setTooltip(Tooltip.create(WorkspaceScreen122.tr("permissions131")));}
-        button(Component.literal("<"),x,height-56,40,()->{page--;rebuildWidgets();}).active=page>0;button(Component.literal(">"),x+w-40,height-56,40,()->{page++;rebuildWidgets();}).active=(page+1)*rows<visible.size();button(WorkspaceScreen122.tr("back"),x,height-28,w,this::onClose);
+
+    private void send(String action, Map<String,String> fields,
+                      java.util.function.Consumer<Map<String,String>> done) {
+        if (pending || !previous.available()) {
+            done.accept(Map.of("result","BUSY"));
+            return;
+        }
+        pending = true;
+        updateRows();
+        previous.send(action,fields,answer -> {
+            pending = false;
+            done.accept(answer);
+            updateRows();
+        });
     }
-    private void toggle(Player p){if(!previous.available())return;if(p.member())previous.send("VIEW",Map.of(),fresh->previous.send("MEMBER",Map.of("target",p.id(),"role","NONE","prefix","","deny","","hidden","","rev",fresh.get("revision")),this::changed));else if(p.pending())previous.send("CANCEL_INVITE131",Map.of("target",p.id()),this::changed);else previous.send("INVITE131",Map.of("target",p.id(),"role","DEVELOPER","prefix","","deny","","hidden",""),this::changed);}
-    private void changed(Map<String,String> d){notice=d.getOrDefault("result","");if(d.containsKey("revision"))data=d;rebuildWidgets();}
-    private void permissions(Player player){if(!previous.available())return;previous.send("RIGHTS131",Map.of("target",player.id()),rights->{if(!"OK".equals(rights.get("result")))return;var form=new TreeMap<>(rights);form.put("targetName131",player.name());form.put("pending131",Boolean.toString(player.pending()));if(!player.member())form.put("submitLabel131",player.pending()?"update_invite131":"invite_with_rights131");minecraft.setScreen(new WorkspacePermissions131(this,form,fields->{if(!previous.available())return;if(fields.containsKey("cancel131")){previous.send("CANCEL_INVITE131",Map.of("target",player.id()),d->{minecraft.setScreen(this);changed(d);});return;}previous.send("VIEW",Map.of(),fresh->{boolean member=fresh.getOrDefault("members","").lines().anyMatch(row->row.startsWith(player.id()+"|"));var q=new TreeMap<>(fields);q.put("target",player.id());if(member)q.put("rev",fresh.get("revision"));previous.send(member?"MEMBER":"INVITE131",q,d->{minecraft.setScreen(this);changed(d);});});},previous::tickClient));});}
-    @Override public boolean keyPressed(int key,int scan,int mods){if((key==257||key==335)&&query!=null&&query.isFocused()){applyFilter();return true;}return super.keyPressed(key,scan,mods);}
-    @Override public void tick(){previous.tickClient();if(!previous.panelAllowed131("MEMBERS")){minecraft.setScreen(previous);return;}long now=System.nanoTime();if(now-refreshAt>2_000_000_000L&&query!=null&&!query.isFocused()&&previous.available()){refreshAt=now;refresh();}}@Override public void onClose(){minecraft.setScreen(previous);}@Override public boolean isPauseScreen(){return false;}
-    @Override public void render(GuiGraphics g,int mx,int my,float dt){g.fill(0,0,width,height,com.fixmer.mared.technology.editor.GenesisEditorVisuals.bg());g.drawCenteredString(font,title,width/2,12,com.fixmer.mared.technology.editor.GenesisEditorVisuals.text());int w=contentWidth(),x=(width-w)/2,nameWidth=Math.max(1,w-(w<300?78:124)),rows=Math.max(1,(height-140)/38);for(int n=0;n<rows&&page*rows+n<visible.size();n++){var p=visible.get(page*rows+n);int y=78+n*38;g.fill(x,y-3,x+w,y+30,n%2==0?com.fixmer.mared.technology.editor.GenesisEditorVisuals.panel():com.fixmer.mared.technology.editor.GenesisEditorVisuals.raised());g.drawString(font,font.plainSubstrByWidth(p.name(),nameWidth),x+8,y,com.fixmer.mared.technology.editor.GenesisEditorVisuals.text(),false);String state=p.member()?WorkspaceScreen122.tr("role."+p.role()).getString():WorkspaceScreen122.tr(p.pending()?"invite_pending131":"not_member131").getString();g.drawString(font,font.plainSubstrByWidth(state+(p.online()?" · online":""),nameWidth),x+8,y+14,com.fixmer.mared.technology.editor.GenesisEditorVisuals.dim(),false);}super.render(g,mx,my,dt);if(!notice.isBlank())g.drawCenteredString(font,WorkspaceScreen122.tr("status."+notice),width/2,height-48,com.fixmer.mared.technology.editor.GenesisEditorVisuals.warn());}
+
+    private void complete(Map<String,String> reply) {
+        String result = reply.getOrDefault("result","INVALID");
+        notice = "OK".equals(result) ? "" : result;
+        if (reply.containsKey("members")) {
+            snapshot = reply;
+            players = WorkspaceRoster.read(snapshot);
+            refill();
+        }
+        if ("CONFLICT".equals(result)) refreshAt = 0;
+    }
+
+    @Override public void tick() {
+        previous.tickClient();
+        if (!previous.panelAllowed131("MEMBERS")) {
+            onClose();
+            return;
+        }
+        long now = System.nanoTime();
+        if (!pending && previous.available() && (refreshAt==0 || now-refreshAt>=0)) {
+            refreshAt = now+2_000_000_000L;
+            previous.send("VIEW",Map.of(),this::complete);
+        }
+    }
+
+    @Override public boolean mouseScrolled(double mouseX,double mouseY,double dx,double dy) {
+        if (!rows.isEmpty() && mouseY>=62 && mouseY<height-54 && dy!=0) {
+            page += dy>0 ? -1 : 1;
+            updateRows();
+            return true;
+        }
+        return super.mouseScrolled(mouseX,mouseY,dx,dy);
+    }
+
+    @Override public void onClose() { minecraft.setScreen(previous); }
+    @Override public boolean isPauseScreen() { return false; }
+
+    @Override public void render(GuiGraphics graphics,int mouseX,int mouseY,float delta) {
+        header151(graphics,title,x);
+        for (int i=0; i<rows.size(); i++) {
+            var player = player(i);
+            if (player==null) break;
+            int y = 64+i*rowHeight;
+            int allowed = Math.max(1,panelWidth-(panelWidth<290 ? 73 : 123));
+            graphics.fill(x,y-1,x+panelWidth,y+rowHeight-3,GenesisEditorVisuals.panel());
+            int dot = player.online() ? GenesisEditorVisuals.success() : GenesisEditorVisuals.dim();
+            graphics.fill(x+6,y+8,x+9,y+11,dot);
+            graphics.drawString(font,font.plainSubstrByWidth(player.name(),allowed),x+15,y+4,GenesisEditorVisuals.text(),false);
+            if (rowHeight>24) {
+                Component state = player.joined() ? tr("role."+player.role().name())
+                        : tr(player.invited() ? "invite_pending131" : "not_member131");
+                graphics.drawString(font,font.plainSubstrByWidth(state.getString(),allowed),x+15,y+17,GenesisEditorVisuals.dim(),false);
+            }
+        }
+        if (!rows.isEmpty() && visible.isEmpty())
+            graphics.drawString(font,tr("players_empty"),x,72,GenesisEditorVisuals.dim(),false);
+        if (!rows.isEmpty() && !notice.isEmpty())
+            graphics.drawCenteredString(font,font.plainSubstrByWidth(WorkspaceScreen122.status(notice).getString(),Math.max(1,panelWidth-80)),
+                    width/2,height-48,GenesisEditorVisuals.warn());
+        super.render(graphics,mouseX,mouseY,delta);
+    }
 }

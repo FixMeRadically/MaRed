@@ -51,7 +51,7 @@ def atomic(path,data,new=False):
   Path(name).unlink(missing_ok=True)
 
 def json_write(path,value,new=False):atomic(path,(json.dumps(value,ensure_ascii=False,indent=2)+'\n').encode('utf-8'),new)
-def json_read(path,max_bytes=65536):
+def json_read(path,max_bytes=65536,*,expected_sha256=None):
  p=safe(path)
  if not p.is_file() or p.stat().st_size>max_bytes:raise ValueError('JSON file limit')
  def strict(pairs):
@@ -62,6 +62,8 @@ def json_read(path,max_bytes=65536):
   return out
  with p.open('rb') as stream:data=stream.read(max_bytes+1)
  if len(data)>max_bytes:raise ValueError('JSON file limit')
+ if expected_sha256 is not None and hashlib.sha256(data).hexdigest()!=expected_sha256:
+  raise ValueError('JSON file digest')
  return json.loads(data.decode('utf-8-sig'),object_pairs_hook=strict)
 
 def encode(values):
@@ -101,18 +103,20 @@ def valid_mod_name(name):
  return bool(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._+-]{0,119}\.jar',name)
   and '..' not in name and not re.fullmatch(r'CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]',name.split('.',1)[0].upper()))
 
+def inventory_digest(entries):
+ return hashlib.sha256(''.join('mods/'+name+'='+digest+'\n' for name,digest in sorted(entries.items())).encode('ascii')).hexdigest()
+
 def inventory(profile):
  mods=safe(Path(profile)/'mods');entries={};names=set()
  for p in mods.iterdir():
   if p.suffix.lower()!='.jar':continue
-  name='mods/'+p.name
   if not valid_mod_name(p.name):raise ValueError('Unsafe mod name')
   if p.name.lower() in names:raise ValueError('Mod filename case collision')
   if len(entries)>=256:raise ValueError('Mod inventory limit')
   p=safe(p)
   if not p.is_file() or p.stat().st_size==0:raise ValueError('Invalid mod file')
-  names.add(p.name.lower());entries[name]=sha(p,64*1024*1024)
- return hashlib.sha256(''.join(k+'='+v+'\n' for k,v in sorted(entries.items())).encode('ascii')).hexdigest()
+  names.add(p.name.lower());entries[p.name]=sha(p,64*1024*1024)
+ return inventory_digest(entries)
 
 def raise_walk_error(error):
  raise error

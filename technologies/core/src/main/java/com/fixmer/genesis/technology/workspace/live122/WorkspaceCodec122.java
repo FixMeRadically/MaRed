@@ -4,8 +4,55 @@ import com.fixmer.genesis.technology.workspace.collaboration121.*;import java.io
 public final class WorkspaceCodec122 {
  public static final int REQUEST=32700,RESPONSE=512000,MAX_NODES=32768,MAX_FIELDS=48;
  private WorkspaceCodec122(){}
- public static byte[] encode(Map<String,String> fields,int max)throws IOException{if(fields.isEmpty()||fields.size()>MAX_FIELDS)throw new IOException("FORMAT");var bytes=new ByteArrayOutputStream();try(var o=new DataOutputStream(bytes)){o.writeInt(fields.size());for(var e:new TreeMap<>(fields).entrySet()){if(!e.getKey().matches("[A-Za-z][A-Za-z0-9]{0,31}"))throw new IOException("FORMAT");o.writeUTF(e.getKey());if(e.getValue().length()>max)throw new IOException("LIMIT");ByteBuffer encoded=StandardCharsets.UTF_8.newEncoder().onMalformedInput(CodingErrorAction.REPORT).encode(CharBuffer.wrap(e.getValue()));byte[] b=new byte[encoded.remaining()];encoded.get(b);if(b.length>max)throw new IOException("LIMIT");o.writeInt(b.length);o.write(b);}}if(bytes.size()>max)throw new IOException("LIMIT");return bytes.toByteArray();}
- public static Map<String,String> decode(byte[] bytes,int max)throws IOException{if(bytes.length>max)throw new IOException("LIMIT");try(var i=new DataInputStream(new ByteArrayInputStream(bytes))){int n=count(i,MAX_FIELDS);if(n==0)throw new IOException("FORMAT");var out=new TreeMap<String,String>();for(int k=0;k<n;k++){String key=i.readUTF();int len=count(i,max);byte[] b=i.readNBytes(len);if(b.length!=len)throw new EOFException();String value=StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(b)).toString();if(out.put(key,value)!=null)throw new IOException("FORMAT");}if(i.available()!=0||!Arrays.equals(bytes,encode(out,max)))throw new IOException("FORMAT");return Map.copyOf(out);}}
+ private static final java.util.regex.Pattern FIELD=java.util.regex.Pattern.compile("[A-Za-z][A-Za-z0-9]{0,31}");
+
+ public static byte[] encode(Map<String,String> fields,int max)throws IOException {
+  if(fields.isEmpty()||fields.size()>MAX_FIELDS)throw new IOException("FORMAT");
+  var bytes=new ByteArrayOutputStream();
+  try(var out=new DataOutputStream(bytes)){
+   out.writeInt(fields.size());
+   var encoder=StandardCharsets.UTF_8.newEncoder().onMalformedInput(CodingErrorAction.REPORT);
+   for(var field:new TreeMap<>(fields).entrySet()){
+    if(!FIELD.matcher(field.getKey()).matches())throw new IOException("FORMAT");
+    out.writeUTF(field.getKey());
+    if(field.getValue().length()>max)throw new IOException("LIMIT");
+    ByteBuffer encoded=encoder.encode(CharBuffer.wrap(field.getValue()));
+    byte[] value=new byte[encoded.remaining()];
+    if(bytes.size()+4L+value.length>max)throw new IOException("LIMIT");
+    encoded.get(value);
+    out.writeInt(value.length);
+    out.write(value);
+   }
+  }
+  return bytes.toByteArray();
+ }
+
+ public static Map<String,String> decode(byte[] bytes,int max)throws IOException {
+  if(bytes.length>max)throw new IOException("LIMIT");
+  try(var input=new DataInputStream(new ByteArrayInputStream(bytes))){
+   int fields=count(input,MAX_FIELDS);
+   if(fields==0)throw new IOException("FORMAT");
+   var result=new LinkedHashMap<String,String>();
+   var decoder=StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT);
+   String previous="";
+   for(int n=0;n<fields;n++){
+    // writeUTF uses a two-byte length. Field names admit only ASCII in canonical order.
+    int keyLength=input.readUnsignedShort();
+    if(keyLength<1||keyLength>32)throw new IOException("FORMAT");
+    byte[] keyBytes=input.readNBytes(keyLength);
+    if(keyBytes.length!=keyLength)throw new EOFException();
+    String key=new String(keyBytes,StandardCharsets.US_ASCII);
+    if(!FIELD.matcher(key).matches()||key.compareTo(previous)<=0)throw new IOException("FORMAT");
+    int length=count(input,max);
+    byte[] value=input.readNBytes(length);
+    if(value.length!=length)throw new EOFException();
+    result.put(key,decoder.decode(ByteBuffer.wrap(value)).toString());
+    previous=key;
+   }
+   if(input.read()!=-1)throw new IOException("FORMAT");
+   return Map.copyOf(result);
+  }
+ }
  public static void id(DataOutputStream o,CollaborativeDocument121.Id id)throws IOException{o.writeLong(id.actor().getMostSignificantBits());o.writeLong(id.actor().getLeastSignificantBits());o.writeLong(id.clock());}
  public static CollaborativeDocument121.Id id(DataInputStream i)throws IOException{return new CollaborativeDocument121.Id(new UUID(i.readLong(),i.readLong()),i.readLong());}
  public static String id(CollaborativeDocument121.Id id){return id.actor()+":"+id.clock();}public static CollaborativeDocument121.Id id(String value){int n=value.lastIndexOf(':');if(n<1)throw new IllegalArgumentException("ANCHOR");return new CollaborativeDocument121.Id(UUID.fromString(value.substring(0,n)),Long.parseLong(value.substring(n+1)));}

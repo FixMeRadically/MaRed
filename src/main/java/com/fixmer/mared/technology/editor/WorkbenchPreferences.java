@@ -7,7 +7,7 @@ import net.neoforged.fml.loading.FMLPaths;
 
 /** One load per Studio session; atomic writes on exit, never from the render loop. */
 public final class WorkbenchPreferences {
-    public int version=2,selectedTab=0,sourceTab133=1;
+    public int version=2,selectedTab=1,sourceTab133=1;
     public String creationDirection145="";
     public java.util.Map<String,String> creationSections145=new java.util.HashMap<>();
     public String commandsSplitFile133="",scriptsSplitFile133="";
@@ -17,7 +17,7 @@ public final class WorkbenchPreferences {
     public int railWidth152=138;
     public java.util.Map<String,Integer> directionColors152=new java.util.HashMap<>(),surfaceColors152=new java.util.HashMap<>();
     public double filesRatio=.18,helpRatio=.29,logsRatio=.24;
-    public boolean filesOpen=true,helpOpen=false,logsOpen=false,background=true,animation=true,depth=true;
+    public boolean filesOpen=true,helpOpen=false,logsOpen=false,background=false,animation=true,depth=false;
     public boolean helpDocked=false;
     public double helpWindowX=.18,helpWindowY=.10,helpWindowW=.70,helpWindowH=.80;
     /** Explicit copy keeps Scripts settings independent of Commands and tab selection. */

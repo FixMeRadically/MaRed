@@ -23,6 +23,7 @@ public final class MaredWelcomeStorage {
 
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
+    private static final int GUIDE_VERSION = 2;
     private static boolean loaded = false;
     private static boolean seen = false;
     private static long seenAt = 0L;
@@ -73,7 +74,8 @@ public final class MaredWelcomeStorage {
         try {
             String json = Files.readString(p, StandardCharsets.UTF_8);
             JsonObject obj = JsonParser.parseString(json).getAsJsonObject();
-            if (obj.has("seen"))   seen   = obj.get("seen").getAsBoolean();
+            seen = obj.has("guideVersion") && obj.get("guideVersion").getAsInt() >= GUIDE_VERSION
+                    && obj.has("seen") && obj.get("seen").getAsBoolean();
             if (obj.has("seenAt")) seenAt = obj.get("seenAt").getAsLong();
         } catch (Exception e) {
             Mared.LOGGER.warn("[Mared] Failed to load welcome_seen.json: {}", e.getMessage());
@@ -87,7 +89,19 @@ public final class MaredWelcomeStorage {
             JsonObject obj = new JsonObject();
             obj.addProperty("seen", seen);
             obj.addProperty("seenAt", seenAt);
-            Files.writeString(p, GSON.toJson(obj), StandardCharsets.UTF_8);
+            obj.addProperty("guideVersion", GUIDE_VERSION);
+            Path tmp = Files.createTempFile(p.getParent(), "welcome-", ".tmp");
+            try {
+                Files.writeString(tmp, GSON.toJson(obj), StandardCharsets.UTF_8);
+                try {
+                    Files.move(tmp, p, java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                } catch (java.nio.file.AtomicMoveNotSupportedException ignored) {
+                    Files.move(tmp, p, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                }
+            } finally {
+                Files.deleteIfExists(tmp);
+            }
         } catch (IOException e) {
             Mared.LOGGER.warn("[Mared] Failed to save welcome_seen.json: {}", e.getMessage());
         }

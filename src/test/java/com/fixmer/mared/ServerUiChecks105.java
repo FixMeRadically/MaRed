@@ -32,9 +32,34 @@ public final class ServerUiChecks105 {
         ok(ServerLocal105.deployment(observed,"run-a","release-a","commit-a").error().equals("FOLDER118_PAIR_CHANGED"));
         var journal=ServerApp104.root(root);
         Files.createDirectories(journal);Files.write(journal.resolve("owner74.key"),KEY);
+        sign(journal.resolve("rollout118"),Map.of("schema","118","run","run-a","label","release-a","phase","PREPARED",
+                "commitError","CONTROL73_COMMIT_IO_RETRY","commitRequest","commit-a"));
+        var prepared=ServerLocal105.withRollout(root,owner);
+        ok(ServerLocal105.deployment(prepared,"run-a","release-a","commit-a")
+                .equals(new ServerLocal105.Deployment("COMMIT_REJECTED","CONTROL73_COMMIT_IO_RETRY")));
+        ok(ServerLocal105.deployment(prepared,"run-a","release-a","commit-b").phase().equals("COMMIT_QUEUED"));
+        ok(ServerLocal105.deployment(prepared,"run-a","release-b","commit-a").phase().equals("COMMIT_QUEUED"));
+        sign(journal.resolve("rollout118"),Map.of("schema","118","run","run-a","label","release-a","phase","PREPARED",
+                "offerState","WAITING_PLAYERS"));
+        var waiting=ServerLocal105.withRollout(root,owner);
+        ok(ServerLocal105.deployment(waiting,"run-a","release-a","").phase().equals("WAITING_PLAYERS"));
+        ok(ServerLocal105.deployment(waiting,"run-a","release-b","").phase().equals("COMMIT_QUEUED"));
         sign(journal.resolve("rollout118"),Map.of("schema","118","run","run-a","label","release-a","phase","RESTORED","reason","FOLDER118_CLIENT_INSTALL_TIMEOUT"));
         var restored=ServerLocal105.deployment(ServerLocal105.withRollout(root,owner),"run-a","release-a","commit-a");
         ok(restored.phase().equals("ERROR")&&restored.error().equals("FOLDER118_CLIENT_INSTALL_TIMEOUT"));
+        sign(journal.resolve("rollout118"),Map.of("schema","118","run","run-a","label","release-a","phase","RESTORED",
+                "reason","WAITING_PLAYERS","queuedOffer","{}"));
+        var paused=new HashMap<>(owner);
+        paused.put("phase","STOPPED");
+        ok(ServerLocal105.deployment(ServerLocal105.withRollout(root,paused),"run-a","release-a","")
+                .equals(new ServerLocal105.Deployment("OFFER_PAUSED","")));
+        paused.put("run","run-b");paused.put("phase","STARTING");
+        var starting=ServerLocal105.withRollout(root,paused);
+        ok(ServerLocal105.deployment(starting,"run-b","release-a","").phase().equals("OFFER_PAUSED"));
+        ok(ServerLocal105.deployment(starting,"run-b","release-b","").phase().equals("COMMIT_QUEUED"));
+        paused.put("phase","FAILED");paused.put("error","SERVER104_STARTUP_EXIT");
+        ok(ServerLocal105.deployment(ServerLocal105.withRollout(root,paused),"run-b","release-a","")
+                .equals(new ServerLocal105.Deployment("ERROR","SERVER104_STARTUP_EXIT")));
         sign(journal.resolve("rollout118"),Map.of("schema","118","run","run-b","label","release-a","phase","CLOSED"));
         ok(ServerLocal105.deployment(ServerLocal105.withRollout(root,owner),"run-a","release-a","commit-a").phase().equals("COMMIT_QUEUED"));
         sign(journal.resolve("rollout118"),Map.of("schema","118","run","run-a","label","release-a","phase","CLOSED"));
@@ -47,6 +72,9 @@ public final class ServerUiChecks105 {
         ok(ServerLocal105.deploymentStart(Map.of("phase","RUNNING","busy","true"),false).equals("WAIT"));
         ok(ServerLocal105.deploymentStart(Map.of("phase","RUNNING"),false).equals("READY"));
         ok(ServerLocal105.deploymentStart(Map.of("phase","RECOVERY_REQUIRED"),false).equals("BLOCKED"));
+        var recoverable=Map.of("phase","RECOVERY_REQUIRED","repairPending","true");
+        ok(ServerLocal105.deploymentStart(recoverable,false).equals("REPAIR"));
+        ok(ServerLocal105.deploymentStart(recoverable,true).equals("WAIT"));
     }
 
     static void models(){
@@ -54,6 +82,8 @@ public final class ServerUiChecks105 {
         var run=ServerView105.of(state("RUNNING"),true,false,NOW);ok(run.canStart()&&run.canStop()&&run.operation().equals("restart"));
         for(String phase:List.of("READING","STARTING","STOPPING","CHECKING","RESTARTING","WAITING_FOR_STOP","RECOVERY_REQUIRED","OWNER_UNAVAILABLE","INVALID_FOLDER","arbitrary"))ok(!ServerView105.of(state(phase),true,false,NOW).canStart());
         ok(ServerView105.of(state("RECOVERY_REQUIRED"),true,false,NOW).needsReview());ok(ServerView105.of(state("WAITING_FOR_STOP"),true,false,NOW).canStop());
+        var installing=ServerView105.of(state("WAITING_ALL_INSTALLED"),true,false,NOW);
+        ok(installing.canStop()&&!installing.canStart());
         ok(!ServerView105.of(state("RUNNING"),true,true,NOW).canStart());ok(!ServerView105.of(state("RUNNING"),false,false,NOW).canStart());
         ok(!ServerView105.of(Map.of("phase","RUNNING"),true,false,NOW).canStart());ok(!ServerView105.of(state("RUNNING"),true,false,NOW+10001).canStart());ok(!ServerView105.of(state("RUNNING"),true,false,NOW-30001).canStart());
         ok(ServerView105.of(state("ACTIVE_BASELINE"),true,false,NOW).phase().equals("RUNNING"));ok(ServerView105.of(state("SAVING_OLD_SERVER"),true,false,NOW).phase().equals("STOPPING"));ok(ServerView105.of(state("STARTING_NEW_SERVER"),true,false,NOW).phase().equals("STARTING"));
@@ -96,6 +126,9 @@ public final class ServerUiChecks105 {
         sign(root.resolve("view75"),Map.ofEntries(Map.entry("schema","75"),Map.entry("run",run),Map.entry("generation","44"),Map.entry("phase","ACTIVE_BASELINE"),Map.entry("updated",state.get("updated")),Map.entry("ready","true"),Map.entry("control","{}"),Map.entry("delta","{}"),Map.entry("history","[]"),Map.entry("failureCode",""),Map.entry("failureStage",""),Map.entry("reason",""),Map.entry("busy","false")));
         UUID id=ServerLocal105.command(server,"restart");var command=LocalApply67.verify(KEY,FirstLaunchFiles.read(root.resolve("request74"),16384));ok(command.get("request").equals(id.toString()));ok(command.get("action").equals("RESTART"));ok(!Files.exists(root.resolve("app")));rejects(()->ServerLocal105.command(server,"stop"));
         state.put("phase","RECOVERY_REQUIRED");sign(root.resolve("state104"),state);sign(root.resolve("review104"),Map.of("schema","104","reason","WORLD_MAY_HAVE_CHANGED"));ok(ServerLocal105.observe(server).get("repairPending").equals("false"));
+        sign(root.resolve("rollout118"),Map.of("schema","118","phase","ACTIVE_UPDATED"));
+        rejects(()->ServerLocal105.acknowledge(server));ok(Files.exists(root.resolve("review104")));
+        sign(root.resolve("rollout118"),Map.of("schema","118","phase","CLOSED"));
         Files.writeString(root.resolve("change104"),"pending");rejects(()->ServerLocal105.acknowledge(server));ok(Files.exists(root.resolve("review104")));Files.delete(root.resolve("change104"));
         try(var c=FileChannel.open(root.resolve("owner104.lock"),StandardOpenOption.CREATE,StandardOpenOption.WRITE);var l=c.lock(0,1,false)){rejects(()->ServerLocal105.acknowledge(server));}
         try(var c=FileChannel.open(server.resolve("world/session.lock"),StandardOpenOption.WRITE);var l=c.lock(0,1,false)){rejects(()->ServerLocal105.acknowledge(server));}

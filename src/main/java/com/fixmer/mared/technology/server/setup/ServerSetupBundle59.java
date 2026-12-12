@@ -19,12 +19,7 @@ final class ServerSetupBundle59 {
         Files.createDirectories(path);
     }
     static void privateDirectory(Path directory) throws IOException {
-        AclFileAttributeView view = Files.getFileAttributeView(directory, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
-        if (view == null) throw new IOException("Private Windows ACL required");
-        UserPrincipal owner = view.getOwner();
-        view.setAcl(List.of(AclEntry.newBuilder().setType(AclEntryType.ALLOW).setPrincipal(owner)
-            .setPermissions(EnumSet.allOf(AclEntryPermission.class))
-            .setFlags(AclEntryFlag.FILE_INHERIT, AclEntryFlag.DIRECTORY_INHERIT).build()));
+        com.fixmer.genesis.technology.server.firstlaunch.FirstLaunchFiles.privateMode(directory);
     }
     static void unpack(Path root, InputStream resource) throws IOException {
         try (resource) {

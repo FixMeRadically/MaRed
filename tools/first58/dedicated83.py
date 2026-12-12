@@ -31,7 +31,7 @@ class Owner83(Owner82):
    profile=self.root/f'generations/server-{self.current}';session=read(self.root/f'server-{self.current}.session',self.key)
    if inventory(profile)!=session['inventory']:raise ValueError('PUBLICATION83_RUNTIME_CHANGED')
    pair=self.root/'releases'/label;info=pub.verify_pair(self.project,self.root,pair,self.root/'publisher73/public.der',self.checkpoint83)
-   if info['minecraft']!=self.s['minecraft'] or info['neoforge']!=self.s['neoforge'] or info['game'].rsplit(':',1)[1]!=str(self.s['port']):raise ValueError('PUBLICATION83_ADDRESS')
+   if info['minecraft']!=self.s['minecraft'] or info['neoforge']!=self.s['neoforge'] or not base.published_port_matches(self.s,info['game']):raise ValueError('PUBLICATION83_ADDRESS')
    if self.s['auth']=='false':
     import urllib.parse
     if info['game'].rsplit(':',1)[0] not in {'localhost','127.0.0.1','[::1]'} or urllib.parse.urlsplit(info['endpoint']).hostname not in {'localhost','127.0.0.1','::1'}:raise ValueError('PUBLICATION83_OFFLINE_LOOPBACK')

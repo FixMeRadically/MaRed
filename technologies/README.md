@@ -1,6 +1,6 @@
 # Genesis technologies: этапы 1–5
 
-`core` — самостоятельный модуль Java 21 без Minecraft, NeoForge и GUI.
+`core` — самостоятельный модуль Java 21. Логика Workspace и скриптов собирается без библиотек Minecraft и NeoForge.
 
 - `expression/ExpressionEngine` — единственный парсер выражений, кэширует токены, а не результаты.
 - `expression/ExpressionEnvironment` — интерфейс возможностей хоста: переменные, функции и методы.
@@ -11,7 +11,7 @@
 
 Мод использует этот модуль через `implementation project(':genesis-core')`. Собранная библиотека упаковывается в мод через Jar-in-Jar. Старый `MaredExpr` оставлен тонким фасадом для существующих вызовов.
 
-Из корня проекта: `./gradlew :genesis-core:build`, `./gradlew :genesis-core:publishToMavenLocal`. После локальной публикации другой Java 21 проект может подключить `implementation 'com.fixmer.genesis:genesis-core:0.1.17'` с `mavenLocal()` в repositories. Для пользователей нужен собственный Maven-репозиторий; локальная публикация не заменяет распространение.
+Из корня проекта можно собрать и опубликовать модуль локально командой `./gradlew -p technologies/core build publishToMavenLocal`. После локальной публикации другой Java 21 проект может подключить `implementation 'com.fixmer.genesis:genesis-core:0.1.57'` с `mavenLocal()` в repositories. Для пользователей нужен собственный Maven-репозиторий; локальная публикация не заменяет распространение.
 
 Реализуйте `ExpressionEnvironment` и вызовите `ExpressionEngine.eval("$level >= 10 && $unlocked", host)`. Все обращения к игре и специальные функции предоставляет host. Парсер не предоставляет произвольный доступ к Minecraft сам.
 

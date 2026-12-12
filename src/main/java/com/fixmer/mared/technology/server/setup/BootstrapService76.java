@@ -12,7 +12,28 @@ public final class BootstrapService76 {
  private void work(String stage,Work operation){if(cancelled.get()||!busy.compareAndSet(false,true))return;phase=stage;error="";Thread t=new Thread(()->{try{operation.run();}catch(Exception bad){String code=bad.getMessage();error="REMOTE_CANCELLED".equals(code)?"CANCELLED":code!=null&&code.matches("(?:BOOTSTRAP76|BOOTSTRAP86|RECOVERY76|REMOTE70)_[A-Z0-9_]{1,60}")?code:RemoteUpdateCli69.safeCode(bad);phase="FAILED";}finally{busy.set(false);}},"genesis-bootstrap76");t.setDaemon(true);t.start();}
  private void checkOpen()throws Exception{if(cancelled.get())throw new java.io.InterruptedIOException("REMOTE_CANCELLED");}
  public void inspect(String address,String url,String auth){if(preparing)return;Minecraft mc=Minecraft.getInstance();Path profile=mc.gameDirectory.toPath().toAbsolutePath().normalize();List<Path> loaded=FirstLaunchServer58.loaded();String neo=FirstLaunchServer58.version("neoforge"),name=mc.getUser().getName();UUID online=mc.getUser().getProfileId();
-  work("CHECKING",()->{state=null;preview=null;download=null;recovery=null;retryDownload86=false;game=RemoteOffer69.gameAddress(address);endpoint=RemoteOffer69.base(url);mode=auth;if(!Set.of("ONLINE","LOCAL_OFFLINE").contains(mode)||mode.equals("LOCAL_OFFLINE")&&!Set.of("localhost","127.0.0.1","[::1]").contains(game.substring(0,game.lastIndexOf(':'))))throw new java.io.IOException("REMOTE70_OFFLINE");account=mode.equals("ONLINE")?online:UUID.nameUUIDFromBytes(("OfflinePlayer:"+name).getBytes(StandardCharsets.UTF_8));PinnedTls159.load(RemoteService69.root());var found=Bootstrap76.inspect(game,endpoint,"1.21.1",neo,cancelled::get);if(found.phase().equals("UNAVAILABLE"))throw new java.io.IOException("BOOTSTRAP76_UNAVAILABLE");client=RemoteClient69.bootstrap(RemoteService69.root(),"1.21.1",neo,found.offer().release());var p=client.inspect(game,endpoint,cancelled::get);if(!Arrays.equals(found.offer().encode(),p.offer().encode()))throw new java.io.IOException("BOOTSTRAP76_CHANGED");checkOpen();state=found;preview=p;if(!p.trusted()){phase="UNTRUSTED";return;}recovery=Recovery76.find(RemoteService69.root(),found,account);checkOpen();phase=recovery!=null?"RECOVERY":found.phase().equals("READY")&&!BootstrapRuntime76.complete()?"RUNTIME_PENDING":Bootstrap76.runtimeMatchesStartup(found,profile,loaded,"1.21.1",neo,BootstrapRuntime76.snapshot())?"MATCH":"UPDATE";});
+  work("CHECKING",()->{
+   state=null;preview=null;download=null;recovery=null;retryDownload86=false;
+   game=RemoteOffer69.gameAddress(address);endpoint=RemoteOffer69.base(url);mode=auth;
+   if(!DeviceRollout.validMode(mode)||mode.equals("LOCAL_OFFLINE")&&!DeviceRollout.local(game,endpoint))throw new java.io.IOException("REMOTE70_OFFLINE");
+   account=mode.equals("ONLINE")?online:UUID.nameUUIDFromBytes(("OfflinePlayer:"+name).getBytes(StandardCharsets.UTF_8));
+   var cache=RemoteService69.root();
+   PinnedTls159.load(cache);
+   var found=Bootstrap76.inspect(game,endpoint,"1.21.1",neo,cancelled::get);
+   if(found.phase().equals("UNAVAILABLE"))throw new java.io.IOException("BOOTSTRAP76_UNAVAILABLE");
+   client=RemoteClient69.bootstrap(cache,"1.21.1",neo,found.offer().release());
+   var p=client.inspect(game,endpoint,cancelled::get);
+   if(!Arrays.equals(found.offer().encode(),p.offer().encode()))throw new java.io.IOException("BOOTSTRAP76_CHANGED");
+   checkOpen();state=found;preview=p;
+   if(!p.trusted()){phase="UNTRUSTED";return;}
+   recovery=Recovery76.find(cache,found,account);
+   if(recovery!=null&&!mode.equals(ControlWire73.decode(recovery).get("authMode")))recovery=null;
+   checkOpen();
+   if(recovery!=null)phase="RECOVERY";
+   else if(found.phase().equals("READY")&&!BootstrapRuntime76.complete())phase="RUNTIME_PENDING";
+   else if(Bootstrap76.runtimeMatchesStartup(found,profile,loaded,"1.21.1",neo,BootstrapRuntime76.snapshot()))phase="MATCH";
+   else phase=DeviceRollout.MODE.equals(mode)&&!found.phase().equals("READY")?"DEVICE_CONSENT_REQUIRED":"UPDATE";
+  });
  }
  public void trust(){if(preview==null||!phase.equals("UNTRUSTED")||preparing)return;var expected=state;var p=preview;work("TRUSTING",()->{var current=Bootstrap76.inspect(game,endpoint,"1.21.1",p.offer().neoforge(),cancelled::get);Bootstrap76.same(expected,current);checkOpen();client.trust(p);ServerDirectory76.save(RemoteService69.root(),game,endpoint,mode);phase="RECHECK";});}
  public boolean retryDownload86(){return retryDownload86&&phase.equals("FAILED");}

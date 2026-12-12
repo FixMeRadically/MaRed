@@ -28,6 +28,9 @@ public final class ServerAdmin75 {
    Path path=Path.of(System.getenv("GENESIS_DEDICATED74_ROOT"));var admin=DedicatedAdmin75.open(path);var d=new TreeMap<>(admin.view());d.put("restart103",Boolean.toString(admin.supportsRestart103()));
    Path testReport=path.resolve("logs/update115.json");if(Files.isRegularFile(testReport)&&Files.size(testReport)<=32768){try{var report=com.google.gson.JsonParser.parseString(Files.readString(testReport)).getAsJsonObject();for(String field:List.of("status","request","target","sha256","error"))if(report.has(field))d.put("test152_"+field,report.get(field).getAsString());}catch(Exception ignored){}}
 d.put("inplace104",Boolean.toString(admin.isInPlace104()));d.put("test152",Boolean.toString(admin.isInPlace104()&&Files.isRegularFile(path.resolve("owner152"),LinkOption.NOFOLLOW_LINKS)));var session=DedicatedSession74.open(System.getenv());if(session==null||!d.get("generation").equals(Integer.toString(session.generation)))throw new IllegalStateException();
+   if(q.action().equals("PING")&&admin.isInPlace104())try{
+    d.put("serverHistory",ServerHistory.wireRows(path.getParent().getParent()));
+   }catch(java.io.IOException unreadable){d.put("serverHistoryError","SERVER104_HISTORY");}
    // root=true here is a private bridge capability, not vanilla OP. The113 controller rechecks the bound Maop file.
    var access=ServerAccess88.open(path);var rights=access.access(actor,true,true);d.put("access88",String.join(",",new TreeSet<>(MaopPolicy113.RIGHTS.get(a.policy.state().subjects().get(actor)))));d.put("role88",a.policy.state().subjects().get(actor).name());
    if(!q.action().equals("PING"))access.queue153(actor,true,true,accepted,q.request(),q.action(),q.label(),deviceProof153);d.put("result",q.action().equals("PING")?"STATE":"QUEUED");answer=d;

@@ -4,6 +4,9 @@ import java.io.*;import java.nio.file.*;import java.security.*;import java.util.
 /** Versioned application files only, in the selected server directory. Never copies the server/world. */
 public final class ServerApp104 {
  private ServerApp104(){}
+ public static boolean windows(){return System.getProperty("os.name","").toLowerCase(Locale.ROOT).startsWith("windows");}
+ static boolean linux(){return System.getProperty("os.name","").equalsIgnoreCase("Linux");}
+ public static Path javaExecutable(){return Path.of(System.getProperty("java.home"),"bin",windows()?"java.exe":"java");}
  public static Path root(Path server)throws IOException{return FirstLaunchFiles.safe(server).resolve(".genesis/server104");}
  private static byte[] bytes(InputStream stream)throws IOException{if(stream==null)throw new IOException("SERVER104_APP_RESOURCE");try(stream){byte[] b=stream.readNBytes(100*1024*1024+1);if(b.length>100*1024*1024)throw new IOException("SERVER104_APP_LIMIT");return b;}}
  private static String hash(byte[] b){try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(b));}catch(Exception e){throw new IllegalStateException(e);}}
@@ -21,6 +24,7 @@ public final class ServerApp104 {
 
  public static Path deploy(Path server,InputStream bundle,InputStream mod)throws IOException{
   if(!Files.isDirectory(FirstLaunchFiles.safe(server)))throw new IOException("SERVER104_SERVER_FOLDER_REQUIRED");
+  LegacyServerRecovery.requireMigrated(server);
   byte[] zip=bytes(bundle),jar=bytes(mod);if(!marker(jar))throw new IOException("SERVER104_BUILD_JAR_REQUIRED");
   Path root=root(server);directory(root);Path app=root.resolve("app").resolve(hash((hash(zip)+hash(jar)).getBytes(java.nio.charset.StandardCharsets.US_ASCII)));directory(app);int count=0;long total=0;var names=new HashSet<String>();
   try(var in=new ZipInputStream(new ByteArrayInputStream(zip))){for(ZipEntry e;(e=in.getNextEntry())!=null;){String name=e.getName();Path relative=Path.of(name);if(relative.isAbsolute()||name.contains("\\")||name.contains(":")||name.startsWith("/")||Arrays.asList(name.split("/")).contains("..")||!names.add(name.toLowerCase(Locale.ROOT))||++count>2000)throw new IOException("SERVER104_APP_ENTRY");byte[] data=in.readNBytes(100*1024*1024+1);total+=data.length;if(total>100*1024*1024)throw new IOException("SERVER104_APP_LIMIT");if(e.isDirectory()){if(data.length!=0)throw new IOException("SERVER104_APP_ENTRY");continue;}file(app.resolve(relative),data);}}
@@ -53,7 +57,7 @@ public final class ServerApp104 {
   Path root=root(server),file=root.resolve("state104");if(!Files.exists(file))return Map.of("phase","STOPPED");byte[] key=FirstLaunchFiles.read(root.resolve("owner74.key"),32);var s=LocalApply67.verify(key,FirstLaunchFiles.read(file,16384));var owner=LocalApply67.verify(key,FirstLaunchFiles.read(root.resolve("owner104"),16384));
   if(!s.getOrDefault("schema","").equals("104")||!s.getOrDefault("run","").equals(owner.get("run"))||!owner.getOrDefault("profile","").equals(FirstLaunchFiles.safe(server).toString()))throw new IOException("SERVER104_STATE_BINDING");long age=System.currentTimeMillis()-Long.parseLong(s.get("updated"));if(!Set.of("STOPPED","FAILED","RECOVERY_REQUIRED","BOOTSTRAP_FAILED_RESTORED").contains(s.get("phase"))&&(age>10000||age< -30000)){var stale=new HashMap<>(s);stale.put("phase","OWNER_UNAVAILABLE");return Map.copyOf(stale);}return s;
  }
- public static void diagnostic(Path server,Throwable failed){try{if(!Files.isDirectory(FirstLaunchFiles.safe(server)))return;Path logs=root(server).resolve("logs");directory(logs);var text=new StringWriter();failed.printStackTrace(new PrintWriter(text));byte[] bytes=text.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);if(bytes.length>32768)bytes=Arrays.copyOf(bytes,32768);FirstLaunchFiles.write(logs.resolve("setup-error.log"),bytes,true);}catch(Exception ignored){}}
+ public static void diagnostic(Path server,Throwable failed){try{if(!Files.isDirectory(FirstLaunchFiles.safe(server)))return;LegacyServerRecovery.requireMigrated(server);Path logs=root(server).resolve("logs");directory(logs);var text=new StringWriter();failed.printStackTrace(new PrintWriter(text));byte[] bytes=text.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);if(bytes.length>32768)bytes=Arrays.copyOf(bytes,32768);FirstLaunchFiles.write(logs.resolve("setup-error.log"),bytes,true);}catch(Exception ignored){}}
  public static Process helper106(Path app,Path server,Path java,UUID ticket,Path output)throws IOException{
   var command=new ArrayList<String>(List.of(app.resolve("tools/server104.py").toString(),app.toString(),"auto106",server.toString(),"--java",java.toString(),"--ticket",ticket.toString()));return invoke106(command,server,output);
  }
@@ -91,6 +95,16 @@ public final class ServerApp104 {
    Path path=Path.of(explicit);
    if(path.isAbsolute())candidates.add(new Python(path,false));
   }catch(InvalidPathException ignored){}
+  if(linux()){
+   String path=System.getenv("PATH");
+   if(path!=null)for(String entry:path.split(java.util.regex.Pattern.quote(File.pathSeparator)))try{
+    Path dir=Path.of(entry);
+    if(dir.isAbsolute())candidates.add(new Python(dir.resolve("python3"),false));
+   }catch(InvalidPathException ignored){}
+   candidates.add(new Python(Path.of("/usr/bin/python3"),false));
+   candidates.add(new Python(Path.of("/usr/local/bin/python3"),false));
+   return candidates;
+  }
   String local=System.getenv("LOCALAPPDATA");
   if(local!=null&&!local.isBlank()){
    Path folder=Path.of(local).resolve("Programs/Python");
@@ -116,16 +130,26 @@ public final class ServerApp104 {
   return builder;
  }
  private static Process invoke106(ArrayList<String> command,Path server,Path output)throws IOException{
+  return startPython(command,server,output,null);
+ }
+ /** Starts a trusted bundled script with the same Python discovery used by the owner. */
+ public static Process startPython(List<String> command,Path workingDirectory,Path stdout,Path stderr)throws IOException{
   // Check redirection independently, so a missing or locked log is not reported as missing Python.
   try{
-   Files.createDirectories(output.toAbsolutePath().getParent());
-   try(var log=Files.newOutputStream(output,StandardOpenOption.CREATE,StandardOpenOption.APPEND)){}
+   checkOutput(stdout);
+   if(stderr!=null)checkOutput(stderr);
   }catch(IOException failed){throw new IOException("SERVER105_HELPER_LOG_UNAVAILABLE",failed);}
+  return launchPython(command,workingDirectory,stdout,stderr);
+ }
+ static Process startPythonCaptured(List<String> command,Path workingDirectory)throws IOException{
+  return launchPython(command,workingDirectory,null,null);
+ }
+ private static Process launchPython(List<String> command,Path workingDirectory,Path stdout,Path stderr)throws IOException{
   IOException missing=new IOException("SERVER105_PYTHON_REQUIRED");
   for(Python python:pythonCandidates()){
-   if(!Files.isRegularFile(python.path()))continue;
+   if(!Files.isRegularFile(python.path())||linux()&&!Files.isExecutable(python.path()))continue;
    try{
-    var probe=pythonProcess(python,List.of("-I","-c","import sys, tomllib; sys.exit(0 if sys.version_info >= (3, 11) else 1)"),server)
+    var probe=pythonProcess(python,List.of("-I","-c","import sys, tomllib; sys.exit(0 if sys.version_info >= (3, 11) else 1)"),workingDirectory)
         .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start();
     boolean ready;
     try{
@@ -141,9 +165,19 @@ public final class ServerApp104 {
     if(Thread.currentThread().isInterrupted())throw unavailable;
     missing.addSuppressed(unavailable);continue;
    }
-   try{return pythonProcess(python,command,server).redirectErrorStream(true).redirectOutput(output.toFile()).start();}
-   catch(IOException launch){throw new IOException("SERVER105_HELPER_START_FAILED",launch);}
+   try{
+    var builder=pythonProcess(python,command,workingDirectory);
+    if(stdout!=null){
+     builder.redirectOutput(stdout.toFile());
+     if(stderr==null)builder.redirectErrorStream(true);else builder.redirectError(stderr.toFile());
+    }
+    return builder.start();
+   }catch(IOException launch){throw new IOException("SERVER105_HELPER_START_FAILED",launch);}
   }
   throw missing;
+ }
+ private static void checkOutput(Path output)throws IOException{
+  Files.createDirectories(output.toAbsolutePath().getParent());
+  try(var log=Files.newOutputStream(output,StandardOpenOption.CREATE,StandardOpenOption.APPEND)){}
  }
 }

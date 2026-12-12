@@ -1,5 +1,6 @@
 """One owner, two dedicated generations. Never adopts a PID or installs into a live profile."""
 from pathlib import Path
+from urllib.parse import urlsplit
 import contextlib,hashlib,json,os,re,secrets,shutil,subprocess,threading,time,uuid,zipfile
 from .common import safe,atomic,sha,inventory,json_read,json_write,raise_walk_error
 from .bridge67 import read,write
@@ -33,6 +34,25 @@ def properties(profile):
  if not port.isdigit() or not 1<=int(port)<=65535:raise ValueError('DEDICATED74_PORT')
  out.update({'level-name':level,'server-port':str(int(port)),'online-mode':out.get('online-mode','true'),'server-ip':out.get('server-ip','')})
  return out
+
+LOOPBACK_HOSTS=frozenset({'localhost','127.0.0.1','::1'})
+
+def legacy_local_only(settings):
+ return settings['auth']=='false' and settings.get('deviceRollout') is not True
+
+def local_routes(game,endpoint):
+ return urlsplit('minecraft://'+game).hostname in LOOPBACK_HOSTS and urlsplit(endpoint).hostname in LOOPBACK_HOSTS
+
+def published_port_matches(settings, game):
+ """A public route can use a forwarded port; legacy local tests still use the listening port."""
+ try:
+  address=urlsplit('minecraft://'+game);port=address.port
+ except ValueError:
+  return False
+ if not address.hostname or not port:return False
+ if settings['auth']=='true':return True
+ return (not legacy_local_only(settings) and address.hostname not in LOOPBACK_HOSTS) or port==int(settings['port'])
+
 
 def excludes(rel,level,code=False,raw=False):
  parts=rel.parts
@@ -93,12 +113,13 @@ def copy_tree(source,target,level,code=False,checkpoint=lambda:None,raw=False):
  return baseline
 
 @contextlib.contextmanager
-def stopped_world(profile,level):
+def stopped_world(profile,level,*,create_lock=False):
  world=safe(Path(profile)/level)
  if not world.exists():yield;return
  lock=safe(world/'session.lock')
- if not lock.is_file():raise ValueError('DEDICATED74_EXISTING_WORLD_LOCK_REQUIRED')
- with lock.open('r+b') as stream:
+ if not lock.is_file() and not create_lock:raise ValueError('DEDICATED74_EXISTING_WORLD_LOCK_REQUIRED')
+ with lock.open('a+b' if create_lock else 'r+b') as stream:
+  stream.seek(0)
   try:
    if os.name=='nt':
     import msvcrt
@@ -133,18 +154,35 @@ def java_call(project,java,clazz,*args,timeout=180):
 
 def core(project,java,*args,timeout=180):return json.loads(java_call(project,java,'com.fixmer.genesis.technology.server.remote.DedicatedTools74',*args,timeout=timeout))
 
-def settings(root):
- root=safe(root);key=safe(root/'owner74.key').read_bytes()
+def owner_key(root):
+ path=safe(root/'owner74.key')
+ if not path.is_file():raise ValueError('DEDICATED74_KEY')
+ with path.open('rb') as stream:key=stream.read(33)
  if len(key)!=32:raise ValueError('DEDICATED74_KEY')
+ return key
+
+def read_legacy_settings(root,key):
+ seal=read(root/'settings74',key)
+ if set(seal)!={'schema','sha'} or seal['schema']!='74':raise ValueError('DEDICATED74_SETTINGS_CHANGED')
+ try:s=json_read(root/'settings.json',expected_sha256=seal['sha'])
+ except (OSError,ValueError) as error:raise ValueError('DEDICATED74_SETTINGS_CHANGED') from error
+ uuid.UUID(s['run'])
+ g=s.get('initialGeneration',0)
+ if type(g) is not int or not 0<=g<=32:raise ValueError('DEDICATED77_INITIAL_GENERATION')
+ if s['schema']!=74:raise ValueError('DEDICATED74_SETTINGS')
+ return s
+
+def check_initial_profile(root,s):
+ profile=root/f"generations/server-{s.get('initialGeneration',0)}"
+ if s['level']!=properties(profile)['level-name']:raise ValueError('DEDICATED74_SETTINGS')
+
+def settings(root):
+ root=safe(root);key=owner_key(root)
  if (root/'owner104').exists():
   from .folder118 import settings118
   return settings118(root,key),key
- seal=read(root/'settings74',key)
- if set(seal)!={'schema','sha'} or seal['schema']!='74' or seal['sha']!=sha(root/'settings.json',65536):raise ValueError('DEDICATED74_SETTINGS_CHANGED')
- s=json_read(root/'settings.json');uuid.UUID(s['run'])
- g=s.get('initialGeneration',0)
- if type(g) is not int or not 0<=g<=32:raise ValueError('DEDICATED77_INITIAL_GENERATION')
- if s['schema']!=74 or s['level']!=properties(root/f"generations/server-{s.get('initialGeneration',0)}")['level-name']:raise ValueError('DEDICATED74_SETTINGS')
+ s=read_legacy_settings(root,key)
+ check_initial_profile(root,s)
  return s,key
 
 def initialize(project,source,root,java,publisher=None,recovering=False,source_locked=False,allow_first83=False):
@@ -306,10 +344,9 @@ class Owner74:
   if (self.root/'control73/active73').exists() and self.tool('inspect',self.root)['phase'] not in {'CANCELLED','CLOSED'}:raise ValueError('DEDICATED74_ACTIVE_ROUND')
   release=self.root/'releases'/label(name);info=self.tool('verify',release,self.root/'publisher73/public.der')
   if info['minecraft']!=self.s['minecraft'] or info['neoforge']!=self.s['neoforge']:raise ValueError('DEDICATED74_LOADER_CHANGE')
-  # Stable gameplay address and exact server port; offline offer must remain loopback.
-  from urllib.parse import urlsplit
-  address=info['game'];port=int(address.rsplit(':',1)[1]);host=address.rsplit(':',1)[0]
-  if port!=int(self.s['port']) or self.s['auth']=='false' and host not in {'localhost','127.0.0.1','[::1]'}:raise ValueError('DEDICATED74_ADDRESS')
+  # The launch port is still verified by the running server; this is its signed public route.
+  address=info['game'];host=address.rsplit(':',1)[0]
+  if not published_port_matches(self.s,address) or self.s['auth']=='false' and host not in {'localhost','127.0.0.1','[::1]'}:raise ValueError('DEDICATED74_ADDRESS')
   source=self.root/'generations/server-0';path=self.root/'stages'/(uuid.uuid4().hex+'.building');self.report('STAGING_CODE')
   baseline=copy_tree(source,path,self.s['level'],True,self.checkpoint);approved=install_stage(self.root,path,release/'server.zip',info)
   # Only the unpublished staging copy; original generation0 is preserved separately.

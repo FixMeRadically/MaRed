@@ -12,6 +12,8 @@ import com.fixmer.mared.gui2.framework.theme.MaredThemeRegistry;
 import com.fixmer.mared.gui2.navigation.SpaceId;
 import com.fixmer.mared.gui2.runtime.RuntimeProvider;
 import com.fixmer.mared.gui2.runtime.StudioRuntime;
+import com.fixmer.mared.gui2.spaces.GenesisSpace;
+import net.minecraft.client.gui.screens.Screen;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -32,15 +34,34 @@ import net.minecraft.network.chat.Component;
  */
 public final class MaredShellScreen extends MaredScreen {
 
+    private final Screen previous;
     private StudioRuntime runtime;
+    private boolean guideOnOpen;
     private boolean suspendedForSettings;
     public void suspendForSettings(){suspendedForSettings=true;}
     /** Dispose a suspended editor if its embedded tool is closed by an unrelated screen. */
     public void closeSuspendedTool146(){suspendedForSettings=false;removed();}
-    private SpaceId initialSpace = SpaceId.GENESIS;
+    private SpaceId initialSpace = SpaceId.STUDIO;
 
-    public MaredShellScreen() {
-        super(Component.literal("MaRed Shell"));
+    public MaredShellScreen() { this(null); }
+
+    public MaredShellScreen(Screen previous) {
+        super(Component.literal("MaRed"));
+        this.previous = previous;
+    }
+
+    public void openGenesis(boolean guide) {
+        if (runtime == null) {
+            initialSpace = SpaceId.GENESIS;
+            guideOnOpen |= guide;
+        } else {
+            runtime.navigation().returnToGenesis();
+            if (guide && runtime.navigation().current() instanceof GenesisSpace scene) scene.showGuide();
+        }
+    }
+
+    public void openEditor() {
+        if (runtime != null && runtime.navigation().current() instanceof GenesisSpace scene) scene.enterEditor();
     }
 
     /** Какое пространство открывать при boot'е. */
@@ -77,7 +98,6 @@ public final class MaredShellScreen extends MaredScreen {
         // переиспользуется, сессия не теряется.
         if (runtime == null) {
             runtime = new StudioRuntime(this, uiCtx);
-            RuntimeProvider.install(runtime);
         }
 
         RuntimeProvider.install(runtime);
@@ -85,6 +105,8 @@ public final class MaredShellScreen extends MaredScreen {
         // Boot пространства — тоже один раз.
         if (runtime.navigation().depth() == 0) {
             runtime.navigation().boot(initialSpace);
+            if (guideOnOpen && runtime.navigation().current() instanceof GenesisSpace scene) scene.showGuide();
+            guideOnOpen = false;
         }
     }
 
@@ -172,32 +194,16 @@ public final class MaredShellScreen extends MaredScreen {
                 && shortcutModifiers == (GLFW.GLFW_MOD_CONTROL | GLFW.GLFW_MOD_ALT)
                 && !runtime.navigation().isTransitioning()
                 && !runtime.session().overlayManager().shouldBlockGenericInput()) {
-            if (runtime.navigation().current() instanceof com.fixmer.mared.gui2.spaces.StudioSpace) runtime.session().workbench().suspended();
-            com.fixmer.mared.gui2.development.DevelopmentNavigation129.open(com.fixmer.mared.gui2.development.DevelopmentHub129.Section.SERVER);
+            openEditor();
+            runtime.session().workbench().openServer();
             return true;
         }
 
-        // F4 — Studio из любого пространства.
-        if (key == GLFW.GLFW_KEY_F4 && !runtime.navigation().isTransitioning()) {
-            var cur = runtime.navigation().current();
-            if (cur != null && !(cur instanceof com.fixmer.mared.gui2.spaces.StudioSpace)) {
-                runtime.navigation().push(SpaceId.STUDIO);
-                return true;
-            }
-        }
-
-        // Esc = back, если не в корне.
         if (key == GLFW.GLFW_KEY_ESCAPE) {
             if (runtime.navigation().isTransitioning()) return true;
-            var editorSpace=runtime.navigation().current();
-            if(editorSpace instanceof com.fixmer.mared.gui2.spaces.StudioSpace && editorSpace.keyPressed(key,scan,mods))return true;
-            if (runtime.navigation().depth() > 1) {
-                runtime.navigation().back();
-                return true;
-            }
-            var cur = runtime.navigation().current();
-            if (cur != null && cur.keyPressed(key, scan, mods)) return true;
-            Minecraft.getInstance().setScreen(null);
+            if (runtime.navigation().keyPressed(key, scan, mods)) return true;
+            if (runtime.navigation().depth() > 1) runtime.navigation().returnToGenesis();
+            else onClose();
             return true;
         }
 
@@ -212,6 +218,8 @@ public final class MaredShellScreen extends MaredScreen {
         if (runtime.navigation().charTyped(c, mods)) return true;
         return super.charTyped(c, mods);
     }
+
+    @Override public void onClose() { Minecraft.getInstance().setScreen(previous); }
 
     @Override
     public boolean isPauseScreen() { return false; }

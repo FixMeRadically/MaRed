@@ -24,12 +24,12 @@ public final class PerformanceChecks149 {
   String a=OWNER+"|a.java|Owner|123|"+anchor+"|2|3|148",b=OTHER+"|a.java|Other|456|"+anchor+"|4|5|148";
   view.snapshot(a);view.delta(b);check(view.visible().size()==2,"delta preserves other participants");view.delta(OWNER.toString());check(view.visible().size()==1,"explicit hide removes one pointer");
   view.delta(a);var pos=view.position(OWNER.toString(),"pane",0,0);check(pos[0]==0,"initial pointer snaps");time.set(25_000_000L);pos=view.position(OWNER.toString(),"pane",20,20);check(pos[0]>0&&pos[0]<20,"movement smoothed without extrapolation");
-  check(view.position(OWNER.toString(),"other pane",60,60)[0]==60,"layout switch snaps");check(view.position(OWNER.toString(),"other pane",300,300)[0]==300,"large jump snaps");
+  check(view.position(OWNER.toString(),"other pane",60,60)[0]==60,"layout switch snaps");time.addAndGet(16_000_000L);int large=view.position(OWNER.toString(),"other pane",300,300)[0];check(large>60&&large<300,"large movement remains smooth");
   time.set(50_000_000L);view.position(OWNER.toString(),0,"left",10,10);view.position(OWNER.toString(),1,"right",50,50);
   time.set(75_000_000L);int left=view.position(OWNER.toString(),0,"left",30,10)[0],right=view.position(OWNER.toString(),1,"right",70,50)[0];
   check(left>10&&left<30&&right>50&&right<70,"split views independently interpolate the same actor");
   view.delta("bad packet");check(view.visible().size()==2,"malformed delta harmless");time.set(2_100_000_000L);check(view.visible().isEmpty(),"per-participant expiry");
-  check(PointerGlyph149.RUNS.stream().map(PointerGlyph149.Run::ink).collect(java.util.stream.Collectors.toSet()).equals(Set.of(1,2,3)),"outlined arrow has edge, personal colour and fill");check(PointerGlyph149.RUNS.stream().allMatch(run->run.x()>=0&&run.y()>=0&&run.x()+run.length()<=26&&run.y()<26),"arrow geometry bounded");
+  check(PointerGlyph149.RUNS.stream().map(PointerGlyph149.Run::ink).collect(java.util.stream.Collectors.toSet()).equals(Set.of(1,2,3)),"outlined arrow has edge, personal colour and fill");check(PointerGlyph149.RUNS.stream().allMatch(run->run.x()>=0&&run.y()>=0&&run.x()+run.length()<=13&&run.y()<17),"arrow geometry bounded");
   time.set(0);Path root=Files.createTempDirectory("performance149-");
   try(var hub=new WorkspaceHub122(root,time::get)){
    var room=call(hub,OWNER,"CREATE_SCRIPT","",Map.of("source","code","data",WorkspaceProject126.pack(Map.of("a.java","hello"))));String id=room.get("project");

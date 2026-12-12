@@ -1,118 +1,33 @@
 package com.fixmer.mared.gui2.framework.components.editor;
 
+import com.fixmer.mared.gui2.framework.theme.MaredThemeRegistry;
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
-import com.fixmer.mared.gui2.framework.theme.MaredTheme;
-import com.fixmer.mared.gui2.framework.theme.MaredThemeRegistry;
-
-/**
- * SpanResolver для Mared-скриптов.
- *
- * 0.3.2:
- *   Эвристический лексер по строке — без полного парсера. Разбивает
- *   строку на spans: keywords, control-keywords, literals, builtin
- *   functions, variables, strings, numbers, operators, comments.
- *
- *   Один проход, O(n) на строку. Работает во время render — EditorView
- *   вызывает resolver на каждой видимой строке. На 40 видимых строк
- *   по 100 символов — 4000 итераций, что заведомо не узкое место.
- *
- *   Цвета берутся из активной темы: light/dark. Live theme switching
- *   работает — resolver читает MaredThemeRegistry.active() при каждом
- *   вызове.
- *
- * Не делает:
- *   - multi-line state (не различает "{ }" контексты для vanilla/Mared);
- *   - подсветку отдельного ${expr} внутри строки — строка целиком
- *     одним цветом;
- *   - валидацию синтаксиса.
- */
+/** Line highlighting for MaRed scripts and vanilla Minecraft functions. */
 public final class MaredScriptSpanResolver implements SpanResolver {
+    public static final MaredScriptSpanResolver INSTANCE = new MaredScriptSpanResolver(false, false);
+    public static final MaredScriptSpanResolver DARK_EDITOR = new MaredScriptSpanResolver(false, true);
+    static final MaredScriptSpanResolver MINECRAFT_FUNCTION = new MaredScriptSpanResolver(true, false);
 
-    public static final MaredScriptSpanResolver INSTANCE =
-        new MaredScriptSpanResolver();
+    private static final int MAX_LINE_CHARS = 32_768;
+    private static final int MAX_SPANS = 1024;
+    private static final int MAX_CACHE_LINE_CHARS = 2048;
+    private static final int CACHE_LINES = 192;
+    private static final int FRAME_CHARS = 65_536;
 
-    public static final MaredScriptSpanResolver DARK_EDITOR=new MaredScriptSpanResolver(true);
-    private final boolean darkOnly;
-    private MaredScriptSpanResolver(){this(false);}
-    private MaredScriptSpanResolver(boolean darkOnly){this.darkOnly=darkOnly;}
+    private record Palette(int comment, int keyword, int literal, int builtin, int variable,
+                           int string, int operator, int identifier) {}
+    private record Key(String text, boolean light) {}
 
-    // ============================================================
-    //  Палитра
-    // ============================================================
-
-    private static final class Palette {
-        final int comment;
-        final int keyword;
-        final int control;
-        final int literal;
-        final int builtin;
-        final int variable;
-        final int string;
-        final int number;
-        final int operator;
-        final int punct;
-        final int ident;
-
-        Palette(int comment, int keyword, int control, int literal,
-                int builtin, int variable, int string, int number,
-                int operator, int punct, int ident) {
-            this.comment = comment;
-            this.keyword = keyword;
-            this.control = control;
-            this.literal = literal;
-            this.builtin = builtin;
-            this.variable = variable;
-            this.string = string;
-            this.number = number;
-            this.operator = operator;
-            this.punct = punct;
-            this.ident = ident;
-        }
-    }
-
-    /** One Dark–style. */
     private static final Palette DARK = new Palette(
-        0xFF5C6370,   // comment — серо-зелёный
-        0xFFC678DD,   // keyword — фиолетовый
-        0xFFC678DD,   // control — фиолетовый (тот же)
-        0xFFD19A66,   // literal — оранжевый
-        0xFF61AFEF,   // builtin — голубой
-        0xFFE06C75,   // variable — красный
-        0xFF98C379,   // string — зелёный
-        0xFFD19A66,   // number — оранжевый
-        0xFF56B6C2,   // operator — бирюзовый
-        0xFFABB2BF,   // punct — светло-серый
-        0xFFABB2BF    // ident — светло-серый
-    );
-
-    /** One Light–style. */
+        0xFF5C6370, 0xFFC678DD, 0xFFD19A66, 0xFF61AFEF, 0xFFE06C75, 0xFF98C379, 0xFF56B6C2, 0xFFABB2BF);
     private static final Palette LIGHT = new Palette(
-        0xFF62656B,   // comment
-        0xFFA626A4,   // keyword
-        0xFFA626A4,   // control
-        0xFF986801,   // literal
-        0xFF4078F2,   // builtin
-        0xFFE45649,   // variable
-        0xFF28712A,   // string
-        0xFF986801,   // number
-        0xFF0184BC,   // operator
-        0xFF383A42,   // punct
-        0xFF383A42    // ident
-    );
+        0xFF62656B, 0xFFA626A4, 0xFF986801, 0xFF4078F2, 0xFFE45649, 0xFF28712A, 0xFF0184BC, 0xFF383A42);
 
-    // ============================================================
-    //  Keyword sets
-    // ============================================================
-
-    /**
-     * Mared-команды: подсвечиваются как keyword, если стоят первым
-     * словом строки.
-     */
     private static final Set<String> COMMANDS = Set.of(
         "say", "print", "log", "debug", "assert", "exit",
         "set", "array", "give", "mc",
@@ -126,11 +41,6 @@ public final class MaredScriptSpanResolver implements SpanResolver {
         "if", "elif", "else", "repeat", "for", "while", "func"
     );
 
-    /**
-     * Control-flow слова. Подсвечиваются как keyword независимо от
-     * позиции в строке (например, `else` в середине — редкость, но
-     * пусть будет).
-     */
     private static final Set<String> CONTROL = Set.of(
         "if", "elif", "else",
         "for", "while", "repeat",
@@ -139,15 +49,10 @@ public final class MaredScriptSpanResolver implements SpanResolver {
         "in", "to"
     );
 
-    /** Литералы. */
     private static final Set<String> LITERALS = Set.of(
         "true", "false", "null"
     );
 
-    /**
-     * Builtin-функции. Подсвечиваются только в контексте "функция"
-     * (за ней идёт "(") или просто если совпало слово.
-     */
     private static final Set<String> BUILTIN_FUNCTIONS = Set.of(
         "abs", "min", "max", "clamp", "sign",
         "sqrt", "cbrt", "pow", "floor", "ceil", "round",
@@ -167,193 +72,177 @@ public final class MaredScriptSpanResolver implements SpanResolver {
         "type"
     );
 
-    // ============================================================
-    //  Operators
-    // ============================================================
-
-    private static final Set<String> TWO_CHAR_OPS = Set.of(
-        "==", "!=", "<=", ">=", "&&", "||",
-        "+=", "-=", "*=", "/=", "%=",
-        "++", "--"
-    );
-
-    private static boolean isOperatorChar(char c) {
-        return c == '=' || c == '!' || c == '<' || c == '>'
-            || c == '+' || c == '-' || c == '*' || c == '/'
-            || c == '%' || c == '&' || c == '|';
-    }
-
-    private static boolean isPunctChar(char c) {
-        return c == '(' || c == ')' || c == '{' || c == '}'
-            || c == '[' || c == ']' || c == ',' || c == '.'
-            || c == ';' || c == ':';
-    }
-
-    // ============================================================
-    //  Resolver
-    // ============================================================
-
-    @Override
-    public int baseColor() {
-        return MaredThemeRegistry.active().text;
-    }
-
-    @Override
-    public List<TextSpan> resolveSpans(int lineIndex, String lineText,
-                                       EditorDocument doc) {
-        if (lineText == null || lineText.isEmpty()) {
-            return Collections.emptyList();
+    private final boolean minecraftFunction;
+    private final boolean darkOnly;
+    private final Map<Key, List<TextSpan>> cache = new LinkedHashMap<>(32, .75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<Key, List<TextSpan>> eldest) {
+            return size() > CACHE_LINES;
         }
+    };
+    private boolean frameOpen;
+    private int remainingChars;
 
-        Palette p = palette();
-        int n = lineText.length();
-        List<TextSpan> spans = new ArrayList<>(16);
+    private MaredScriptSpanResolver(boolean minecraftFunction, boolean darkOnly) {
+        this.minecraftFunction = minecraftFunction;
+        this.darkOnly = darkOnly;
+    }
 
-        int i = 0;
-        boolean firstNonWsSeen = false;
+    @Override public int baseColor() {
+        return darkOnly ? DARK.identifier() : MaredThemeRegistry.active().text;
+    }
 
-        while (i < n) {
-            char c = lineText.charAt(i);
+    @Override public void beginFrame(EditorDocument document) {
+        frameOpen = true;
+        remainingChars = FRAME_CHARS;
+    }
 
-            // Пробел/таб — не создаём span (baseColor заполнит).
-            if (c == ' ' || c == '\t') { i++; continue; }
+    @Override public void endFrame() { frameOpen = false; }
 
-            // Комментарий до конца строки.
-            if ((c == '#' && lineText.substring(0,i).isBlank()) || (c == '/' && i + 1 < n && lineText.charAt(i + 1) == '/')) {
-                spans.add(new TextSpan(i, n, p.comment));
+    @Override public List<TextSpan> resolveSpans(int line, String text, EditorDocument document) {
+        if (text == null || text.isEmpty() || text.length() > MAX_LINE_CHARS) return List.of();
+        boolean light = !darkOnly && MaredThemeRegistry.active().light;
+        Key key = text.length() <= MAX_CACHE_LINE_CHARS ? new Key(text, light) : null;
+        if (key != null) {
+            List<TextSpan> cached = cache.get(key);
+            if (cached != null) return cached;
+        }
+        if (frameOpen) {
+            if (text.length() > remainingChars) return List.of();
+            remainingChars -= text.length();
+        }
+        List<TextSpan> result = lex(text, light ? LIGHT : DARK);
+        if (key != null) cache.put(key, result);
+        return result;
+    }
+
+    private List<TextSpan> lex(String text, Palette palette) {
+        int length = text.length();
+        int first = skipSpace(text, 0);
+        if (first == length) return List.of();
+        if (text.charAt(first) == '#') return List.of(new TextSpan(first, length, palette.comment()));
+
+        List<TextSpan> spans = new ArrayList<>();
+        int index = first;
+        boolean statementStart = true;
+        if (minecraftFunction && text.charAt(index) == '$') {
+            spans.add(new TextSpan(index, index + 1, palette.variable()));
+            index++;
+        }
+        while (index < length) {
+            int start = index;
+            char c = text.charAt(index);
+            if (Character.isWhitespace(c)) {
+                index = skipSpace(text, index);
+                continue;
+            }
+            if (spans.size() >= MAX_SPANS) return List.of();
+            if (!minecraftFunction && text.startsWith("//", index)) {
+                spans.add(new TextSpan(index, length, palette.comment()));
                 break;
             }
 
-            // Строка.
+            int color = palette.identifier();
             if (c == '"' || c == '\'') {
-                char quote = c;
-                int start = i;
-                i++;
-                while (i < n) {
-                    char cc = lineText.charAt(i);
-                    if (cc == '\\' && i + 1 < n) { i += 2; continue; }
-                    if (cc == quote) { i++; break; }
-                    i++;
-                }
-                spans.add(new TextSpan(start, i, p.string));
-                firstNonWsSeen = true;
-                continue;
-            }
-
-            // Переменная: $name или ${expr}.
-            if (c == '$') {
-                int start = i;
-                i++;
-                if (i < n && lineText.charAt(i) == '{') {
-                    int depth = 1;
-                    i++;
-                    while (i < n && depth > 0) {
-                        char cc = lineText.charAt(i);
-                        if (cc == '{') depth++;
-                        else if (cc == '}') depth--;
-                        i++;
-                    }
-                    spans.add(new TextSpan(start, i, p.variable));
+                index = quotedEnd(text, index);
+                color = palette.string();
+            } else if (c == '$' && minecraftFunction && text.startsWith("$(", index)) {
+                index = wordEnd(text, index + 2);
+                if (index > start + 2 && index < length && text.charAt(index) == ')') {
+                    index++;
+                    color = palette.variable();
                 } else {
-                    while (i < n && isIdentChar(lineText.charAt(i))) i++;
-                    if (i == start + 1) {
-                        // просто "$" без имени — оператор
-                        spans.add(new TextSpan(start, i, p.operator));
-                    } else {
-                        spans.add(new TextSpan(start, i, p.variable));
-                    }
+                    index = start + 1;
                 }
-                firstNonWsSeen = true;
-                continue;
-            }
-
-            // Число.
-            if (Character.isDigit(c)) {
-                int start = i;
-                boolean dotSeen = false;
-                while (i < n) {
-                    char cc = lineText.charAt(i);
-                    if (Character.isDigit(cc)) { i++; continue; }
-                    if (cc == '.' && !dotSeen) { dotSeen = true; i++; continue; }
-                    break;
+            } else if (c == '$' && !minecraftFunction) {
+                index = text.startsWith("${", index) ? interpolationEnd(text, index + 2) : wordEnd(text, index + 1);
+                color = index > start + 1 ? palette.variable() : palette.operator();
+            } else if (digit(c) || c == '.' && index + 1 < length && digit(text.charAt(index + 1))) {
+                index = numberEnd(text, index);
+                color = palette.literal();
+            } else if (wordStart(c)) {
+                index = wordEnd(text, index + 1);
+                color = wordColor(text, start, index, statementStart, palette);
+            } else {
+                index += Character.charCount(text.codePointAt(index));
+                if ("=!<>+-*/%&|^~?".indexOf(c) >= 0) {
+                    color = palette.operator();
+                    if (index < length && pairedOperator(c, text.charAt(index))) index++;
                 }
-                spans.add(new TextSpan(start, i, p.number));
-                firstNonWsSeen = true;
-                continue;
             }
-
-            // Идентификатор / keyword / literal / builtin.
-            if (isIdentStart(c)) {
-                int start = i;
-                while (i < n && isIdentChar(lineText.charAt(i))) i++;
-                String word = lineText.substring(start, i);
-
-                int color;
-                if (!firstNonWsSeen && COMMANDS.contains(word)) {
-                    color = p.keyword;
-                } else if (CONTROL.contains(word)) {
-                    color = p.control;
-                } else if (LITERALS.contains(word)) {
-                    color = p.literal;
-                } else if (BUILTIN_FUNCTIONS.contains(word)
-                        && i < n && lineText.charAt(i) == '(') {
-                    color = p.builtin;
-                } else {
-                    color = p.ident;
-                }
-                spans.add(new TextSpan(start, i, color));
-                firstNonWsSeen = true;
-                continue;
-            }
-
-            // Оператор.
-            if (isOperatorChar(c)) {
-                int start = i;
-                if (i + 1 < n) {
-                    String two = lineText.substring(i, i + 2);
-                    if (TWO_CHAR_OPS.contains(two)) {
-                        i += 2;
-                        spans.add(new TextSpan(start, i, p.operator));
-                        firstNonWsSeen = true;
-                        continue;
-                    }
-                }
-                i++;
-                spans.add(new TextSpan(start, i, p.operator));
-                firstNonWsSeen = true;
-                continue;
-            }
-
-            // Пунктуация.
-            if (isPunctChar(c)) {
-                spans.add(new TextSpan(i, i + 1, p.punct));
-                i++;
-                firstNonWsSeen = true;
-                continue;
-            }
-
-            // Неизвестный символ — просто текст.
-            i++;
+            spans.add(new TextSpan(start, index, color));
+            statementStart = !minecraftFunction && (c == ';' || c == '{' || c == '}');
         }
-
-        return spans;
+        return List.copyOf(spans);
     }
 
-    // ============================================================
-    //  Helpers
-    // ============================================================
-
-    private Palette palette() {
-        if(darkOnly)return DARK;
-        MaredTheme t = MaredThemeRegistry.active();
-        return (t != null && t.light) ? LIGHT : DARK;
+    private int wordColor(String text, int start, int end, boolean statementStart, Palette palette) {
+        if (minecraftFunction) return statementStart ? palette.keyword() : palette.identifier();
+        String word = text.substring(start, end);
+        if (CONTROL.contains(word) || statementStart && COMMANDS.contains(word)) return palette.keyword();
+        if (LITERALS.contains(word)) return palette.literal();
+        int next = skipSpace(text, end);
+        return next < text.length() && text.charAt(next) == '(' && BUILTIN_FUNCTIONS.contains(word)
+            ? palette.builtin() : palette.identifier();
     }
 
-    private static boolean isIdentStart(char c) {
-        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+    private static boolean pairedOperator(char first, char second) {
+        return second == '=' || (first == second && "&|+-".indexOf(first) >= 0);
     }
 
-    private static boolean isIdentChar(char c) {
-        return isIdentStart(c) || (c >= '0' && c <= '9');
+    private static int quotedEnd(String text, int start) {
+        char quote = text.charAt(start);
+        int index = start + 1;
+        while (index < text.length()) {
+            char c = text.charAt(index++);
+            if (c == quote) break;
+            if (c == '\\' && index < text.length()) index++;
+        }
+        return index;
+    }
+
+    private static int interpolationEnd(String text, int index) {
+        int depth = 1;
+        while (index < text.length()) {
+            char c = text.charAt(index);
+            if (c == '"' || c == '\'') {
+                index = quotedEnd(text, index);
+                continue;
+            }
+            index++;
+            if (c == '{') depth++;
+            if (c == '}' && --depth == 0) break;
+        }
+        return index;
+    }
+
+    private static int numberEnd(String text, int index) {
+        int length = text.length();
+        while (index < length && digit(text.charAt(index))) index++;
+        if (index < length && text.charAt(index) == '.' && index + 1 < length && digit(text.charAt(index + 1))) {
+            index++;
+            while (index < length && digit(text.charAt(index))) index++;
+        }
+        if (index >= length || (text.charAt(index) != 'e' && text.charAt(index) != 'E')) return index;
+        int digits = index + 1;
+        if (digits < length && (text.charAt(digits) == '+' || text.charAt(digits) == '-')) digits++;
+        if (digits >= length || !digit(text.charAt(digits))) return index;
+        while (digits < length && digit(text.charAt(digits))) digits++;
+        return digits;
+    }
+
+    private static int skipSpace(String text, int index) {
+        while (index < text.length() && Character.isWhitespace(text.charAt(index))) index++;
+        return index;
+    }
+
+    private static int wordEnd(String text, int index) {
+        while (index < text.length() && (wordStart(text.charAt(index)) || digit(text.charAt(index)))) index++;
+        return index;
+    }
+
+    private static boolean digit(char c) { return c >= '0' && c <= '9'; }
+
+    private static boolean wordStart(char c) {
+        return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_';
     }
 }

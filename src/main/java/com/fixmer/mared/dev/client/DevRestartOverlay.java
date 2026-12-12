@@ -4,11 +4,11 @@ import com.fixmer.mared.MaredLang;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Overlay;
+import net.minecraft.network.chat.Component;
 
 /** Does not replace/close the editor or change the world during checkpointing. Render thread only. */
 public final class DevRestartOverlay extends Overlay {
     private static DevRestartOverlay active;
-    private final GenesisRestartPainter110 painter=new GenesisRestartPainter110();
     private final com.fixmer.genesis.supervisor.RestartSurface surface=DevRestartTransition.begin();
     private final long begin=System.nanoTime();
     private String phase;
@@ -33,12 +33,11 @@ public final class DevRestartOverlay extends Overlay {
     @Override public void render(GuiGraphics g,int mouseX,int mouseY,float partialTick){
         Minecraft mc=Minecraft.getInstance();int w=mc.getWindow().getGuiScaledWidth(),h=mc.getWindow().getGuiScaledHeight();
         float seconds=surface==null?(System.nanoTime()-begin)/1_000_000_000f:surface.seconds();
-        painter.render(g,w,h,seconds+2f,h/2,com.fixmer.genesis.supervisor.RestartSurface.coreRadius(h));
-        int bottom=com.fixmer.genesis.supervisor.RestartSurface.textTop(h);
-        g.drawCenteredString(mc.font,"GENESIS",w/2,bottom,0xFFF0F1FC);
-        g.drawCenteredString(mc.font,MaredLang.get(phase),w/2,bottom+15,0xFFBEC2D5);
         var receipt=DevIntegratedRestart90.pending95();
-        if(receipt==null||!receipt.gate().exiting())g.drawCenteredString(mc.font,MaredLang.get("mared.restart95.cancel_hint"),w/2,bottom+30,0xFF9EA6BA);
+        var hint=receipt==null||!receipt.gate().exiting()
+                ?Component.literal(MaredLang.get("mared.restart95.cancel_hint")):Component.empty();
+        GenesisRestartPainter110.render(g,mc.font,w,h,Component.translatable("mared.return108.title"),
+                Component.literal(MaredLang.get(phase)),hint,seconds);
     }
     @Override public boolean isPauseScreen(){return false;}
 }

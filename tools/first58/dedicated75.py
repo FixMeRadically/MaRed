@@ -24,10 +24,13 @@ def rpc_lock(root):
    else:fcntl.lockf(f,fcntl.LOCK_UN,1)
 
 def submit(root,action,name='r1',request=None):
+ from .folder118 import AUTONOMOUS_STAGES
  root=safe(root);s,key=old.settings(root)
  if not (root/'owner75').is_file() or read(root/'owner75',key)!={'schema':'75','run':s['run']}:raise ValueError('DEDICATED75_OWNER_REQUIRED')
  action=action.upper()
- if action not in old.ACTIONS|{'STAGE','STAGE_AUTO','STAGE_ONCE','CONTINUE_WAIT','PUBLISH_BASELINE'}:raise ValueError('DEDICATED75_ACTION')
+ if action not in old.ACTIONS|{'STAGE','STAGE_AUTO','STAGE_ONCE','CONTINUE_WAIT','PUBLISH_BASELINE','PUBLISH_ROUTE'}|AUTONOMOUS_STAGES:raise ValueError('DEDICATED75_ACTION')
+ if action in AUTONOMOUS_STAGES and not (root/'owner118').is_file():raise ValueError('FOLDER118_NEW_OWNER_REQUIRED')
+ if action=='PUBLISH_ROUTE' and s.get('deviceRollout') is not True:raise ValueError('SERVER_ROUTE_NEW_OWNER_REQUIRED')
  if action=='RESTART' and (not (root/'owner103').is_file() or read(root/'owner103',key)!=dict(schema='103',run=s['run'])):raise ValueError('SERVER103_NEW_OWNER_REQUIRED')
  if action=='PUBLISH_BASELINE' and (not (root/'owner83').is_file() or read(root/'owner83',key)!=dict(schema='83',run=s['run'])):raise ValueError('PUBLICATION83_NEW_OWNER_REQUIRED')
  if action=='CONTINUE_WAIT' and (not (root/'owner81').is_file() or read(root/'owner81',key)!=dict(schema='81',run=s['run'])):raise ValueError('DEDICATED81_OWNER_REQUIRED')
@@ -156,8 +159,8 @@ class Owner75(old.Owner74):
   release=self.root/'releases'/old.label(name);info=self.tool('verify',release,self.root/'publisher73/public.der')
   if info['minecraft']!=self.s['minecraft'] or info['neoforge']!=self.s['neoforge']:raise ValueError('DEDICATED75_LOADER_CHANGE')
   if self.previous_info and not self.successor(info):raise ValueError('DEDICATED75_RELEASE_CHAIN')
-  host,port=info['game'].rsplit(':',1)
-  if int(port)!=int(self.s['port']) or self.s['auth']=='false' and host not in {'localhost','127.0.0.1','[::1]'}:raise ValueError('DEDICATED75_ADDRESS')
+  host=info['game'].rsplit(':',1)[0]
+  if not old.published_port_matches(self.s,info['game']) or self.s['auth']=='false' and host not in {'localhost','127.0.0.1','[::1]'}:raise ValueError('DEDICATED75_ADDRESS')
   source=self.root/f'generations/server-{self.current}';source_inv=read(self.root/f'server-{self.current}.session',self.key)['inventory'];path=self.root/'stages'/(uuid.uuid4().hex+'.building');self.report('STAGING_CODE');baseline=old.copy_tree(source,path,self.s['level'],True,self.checkpoint);approved=old.install_stage(self.root,path,release/'server.zip',info);shutil.rmtree(path/'mods.before70')
   self.pending=dict(info=info,release=release,path=path,approved=approved,sourceSeal=old.digest(baseline),targetSeal=old.digest(old.tree(path,self.s['level'],True)),label=name,sourceGen=self.current,targetGen=self.current+1,sourceInventory=source_inv)
   self.verify_stage();proof=dict(schema='74',run=self.s['run'],generation=str(self.current),oldInventory=source_inv,newInventory=inventory(path),release=info['release'],client=info['client'],server=info['server'],label=name,codeSeal=self.pending['targetSeal']);write(self.root/'prepared74',self.key,proof)

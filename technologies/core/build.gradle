@@ -1,8 +1,12 @@
 plugins { id 'java-library'; id 'maven-publish' }
 group = 'com.fixmer.genesis'
-version = '0.1.56'
+version = '0.1.68'
 java { toolchain.languageVersion = JavaLanguageVersion.of(21); withSourcesJar() }
 tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+tasks.withType(AbstractArchiveTask).configureEach {
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+}
 publishing { publications { core(MavenPublication) { from components.java } } }
 
 // NeoForge must put this dependency in its GAME layer, not the boot/library layer.
@@ -39,20 +43,25 @@ tasks.register('verifySourceFoundation117') {
 }
 tasks.named('compileJava') { dependsOn tasks.named('verifySourceFoundation117') }
 
-//118: full core compilation and evidence from the actual JavaCompile input.
 tasks.named('compileJava', JavaCompile) {
-    setSource(sourceSets.main.java)
-    options.incremental = false
     doFirst {
         def contract118 = new groovy.json.JsonSlurper().parse(file('foundation117.json'), 'UTF-8')
         def actual118 = source.files.collect { it.canonicalFile }.toSet()
         def absent118 = contract118.sources.findAll { !actual118.contains(file(it).canonicalFile) }
         if (!absent118.isEmpty()) throw new GradleException('GENESIS118_COMPILE_SOURCE_MISMATCH: ' + absent118.join(', '))
-        logger.lifecycle('Genesis118 actual JavaCompile sources: ' + actual118.size() + '; incremental=false')
     }
+}
+def compileCore = tasks.named('compileJava', JavaCompile)
+def verifyAbi = tasks.register('verifyCoreAbi') {
+    dependsOn compileCore
+    inputs.file('foundation117.json')
+    inputs.dir(compileCore.flatMap { it.destinationDirectory })
     doLast {
         def contract118 = new groovy.json.JsonSlurper().parse(file('foundation117.json'), 'UTF-8')
-        def absent118 = contract118.abi.findAll { !new File(destinationDirectory.get().asFile, it).isFile() }
+        def compiled = compileCore.get().destinationDirectory.get().asFile
+        def absent118 = contract118.abi.findAll { !new File(compiled, it).isFile() }
         if (!absent118.isEmpty()) throw new GradleException('GENESIS118_COMPILE_OUTPUT_MISSING: ' + absent118.join(', '))
     }
 }
+tasks.named('jar') { dependsOn verifyAbi }
+tasks.named('check') { dependsOn verifyAbi }

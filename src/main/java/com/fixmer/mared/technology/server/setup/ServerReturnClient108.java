@@ -1,9 +1,12 @@
 package com.fixmer.mared.technology.server.setup;
 
 import com.fixmer.genesis.technology.server.remote.RestartReturn108;
-import com.fixmer.genesis.technology.server.remote.ReturnLayout110;
+import com.fixmer.genesis.technology.editor.WorkbenchLayout;
 import com.fixmer.genesis.technology.server.remote.ReturnPresentation110;
 import com.fixmer.genesis.technology.server.remote.ServerDiagnostics105;
+import com.fixmer.genesis.technology.server.remote.ServerApp104;
+import com.fixmer.genesis.technology.server.remote.ServerJoin128;
+import com.fixmer.genesis.technology.server.remote.ServerLocal105;
 import com.fixmer.mared.gui2.framework.screen.MaredScreen;
 import com.fixmer.mared.dev.client.GenesisRestartPainter110;
 import net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen;
@@ -28,7 +31,9 @@ import java.nio.file.*;
 /** Client-thread state survives leaving the admin screen. No automatic restart on an ordinary disconnect. */
 @EventBusSubscriber(modid=Mared.MOD_ID,value=Dist.CLIENT)
 public final class ServerReturnClient108 {
-    public record Ticket(UUID id,String host,int port) {}
+    public record Ticket(UUID id, String host, int port, InetSocketAddress socket) {
+        public Ticket(UUID id, String host, int port) { this(id, host, port, null); }
+    }
     private static RestartReturn108 flow=new RestartReturn108();
     private static Object origin;private static ServerData target;private static Cover cover;private static ConnectScreen attempt;
     private static RestartReturn108.Phase logged;private static int loggedAttempt;private static boolean worldFrame,inputReported;private static int readyFrames;private static String lastFailure="";
@@ -43,28 +48,32 @@ public final class ServerReturnClient108 {
         ServerLocalTarget109.Endpoint address;try{address=ServerLocalTarget109.parse(data.ip);}catch(Exception invalid){return null;}
         if(!flow.begin(id,now()))return null;
         target=data;origin=mc.getConnection();cover=new Cover();attempt=null;logged=null;loggedAttempt=0;worldFrame=false;inputReported=false;readyFrames=0;lastFailure="";
-        Mared.LOGGER.info("[Genesis return110] captured_family={}; port={}",address.host().contains(":")?"IPv6":"IPv4_or_name",address.port());trace();return new Ticket(id,address.host(),address.port());
+        Mared.LOGGER.info("[Genesis return110] captured_family={}; port={}",address.host().contains(":")?"IPv6":"IPv4_or_name",address.port());trace();return new Ticket(id,address.host(),address.port(),socket(mc));
     }
-    /** Called off the game thread. Restarting a different local server must not reconnect this session. */
-    public static boolean matchesLocal(Ticket ticket,Path folder)throws Exception{
-        var result=localResult(ticket,folder);Mared.LOGGER.info("[Genesis return110] local_target={}",result);return result==ServerLocalTarget109.Result.MATCH;
+    static InetSocketAddress socket(Minecraft mc) {
+        var listener = mc.getConnection();
+        return listener != null && listener.getConnection().getRemoteAddress() instanceof InetSocketAddress inet ? inet : null;
     }
-    private static ServerLocalTarget109.Result localResult(Ticket ticket,Path folder)throws Exception{
-        if(ticket==null)return ServerLocalTarget109.Result.HOST_UNRESOLVED;
-        Path file=folder.resolve("server.properties");if(!Files.isRegularFile(file)||Files.size(file)>1024*1024)return ServerLocalTarget109.Result.NO_PROPERTIES;
-        Properties p=new Properties();try(var reader=Files.newBufferedReader(file)){p.load(reader);}
-        int port=Integer.parseInt(p.getProperty("server-port","25565"));
-        if(ticket.port()!=port)return ServerLocalTarget109.Result.PORT_MISMATCH;
-        String bind=p.getProperty("server-ip","").trim();
-        var local=new ArrayList<InetAddress>();var interfaces=NetworkInterface.getNetworkInterfaces();int count=0;
-        while(interfaces!=null&&interfaces.hasMoreElements()){
-            if(++count>256)throw new IllegalStateException("RETURN109_INTERFACE_LIMIT");
-            var addresses=interfaces.nextElement().getInetAddresses();
-            while(addresses.hasMoreElements()){if(local.size()>=1024)throw new IllegalStateException("RETURN109_ADDRESS_LIMIT");local.add(addresses.nextElement());}
-        }
-        List<InetAddress> targets;try{targets=Arrays.asList(InetAddress.getAllByName(ticket.host()));}catch(UnknownHostException unknown){return ServerLocalTarget109.Result.HOST_UNRESOLVED;}
-        return ServerLocalTarget109.evaluate(ticket.port(),port,targets,local,bind.isBlank()?List.of():Arrays.asList(InetAddress.getAllByName(bind)),bind.isBlank());
+
+    /** Called off the game thread. A managed folder is always matched to its running launch. */
+    public static boolean matchesLocal(Ticket ticket, Path folder) throws Exception {
+        if (ticket == null) return false;
+        var endpoint = new ServerLocalTarget109.Endpoint(ticket.host(), ticket.port());
+        var result = Files.exists(ServerApp104.root(folder).resolve("owner104"), LinkOption.NOFOLLOW_LINKS)
+                ? ServerJoin128.localMatch(folder, endpoint, ticket.socket())
+                : ServerLocalTarget109.configured(folder, endpoint, ticket.socket());
+        Mared.LOGGER.info("[Genesis return110] local_target={}",result);
+        return result == ServerLocalTarget109.Result.MATCH;
     }
+
+    static boolean matchesRunning(Ticket ticket, Path folder, String run, String generation) throws Exception {
+        if (ticket == null || ticket.socket() == null) return false;
+        var state = ServerLocal105.observe(folder);
+        return ServerJoin128.sameLaunch(state,run,generation)
+                && ServerJoin128.localMatch(folder,state,new ServerLocalTarget109.Endpoint(ticket.host(),ticket.port()),ticket.socket())
+                   == ServerLocalTarget109.Result.MATCH;
+    }
+
     public static void answer(UUID id,boolean queued){var before=flow.phase();flow.answer(id,queued,now());if(before==RestartReturn108.Phase.PENDING&&flow.phase()!=before)Mared.LOGGER.info("[Genesis return110] request={}",queued?"QUEUED":"DECLINED_OR_TARGET_MISMATCH");trace();if(!flow.active())releaseReferences();}
     private static void trace(){if(logged!=flow.phase()||loggedAttempt!=flow.attempts()){logged=flow.phase();loggedAttempt=flow.attempts();Mared.LOGGER.info("[Genesis return110] phase={}; attempt={}",logged,loggedAttempt);}}
     private static void releaseReferences(){origin=null;target=null;cover=null;attempt=null;worldFrame=false;readyFrames=0;lastFailure="";}
@@ -154,46 +163,59 @@ public final class ServerReturnClient108 {
             }
         }catch(Exception failed){cancel();Mared.LOGGER.warn("[Genesis return110] Return cancelled after client error",failed);}
     }
-    private static final class CoreButton extends Button {
-        CoreButton(int x,int y,int w,int h,Component text,OnPress press){super(x,y,w,h,text,press,DEFAULT_NARRATION);}
-        @Override protected void renderWidget(GuiGraphics g,int x,int y,float dt){
-            boolean selected=active&&(isHovered()||isFocused());int left=getX(),top=getY(),w=getWidth(),h=getHeight();
-            int border=selected?0xFFD5D9EA:0xFF545A70;g.fill(left,top,left+w,top+h,selected?0xFF282C3B:0xFF151822);
-            g.fill(left,top,left+w,top+1,border);g.fill(left,top+h-1,left+w,top+h,border);g.fill(left,top,left+1,top+h,border);g.fill(left+w-1,top,left+w,top+h,border);
-            g.drawCenteredString(Minecraft.getInstance().font,getMessage(),left+w/2,top+(h-Minecraft.getInstance().font.lineHeight)/2,active?0xFFF0F1FC:0xFF777C8E);
-        }
-    }
     private static final class Cover extends MaredScreen {
-        private final GenesisRestartPainter110 painter=new GenesisRestartPainter110();private final long started=now();
-        private Button again,stop;private boolean painterFailed;
+        private final long started=now();
+        private Button again,stop;
         Cover(){super(tr("title"));}
-        private boolean question(){return flow.phase()==RestartReturn108.Phase.PROMPT||flow.loadingSlow(now());}
-        private Component status(){Component message=tr(flow.phase()==RestartReturn108.Phase.LOADING?(question()?"loading_question":"loading"):(question()?"question":flow.phase()==RestartReturn108.Phase.CONNECTING?"connecting":"waiting"));if(question()&&!lastFailure.isBlank())return Component.empty().append(message).append(Component.literal("\n")).append(tr("last_error",lastFailure));return message;}
-        @Override protected void init(){
-            var layout=ReturnLayout110.of(width,height,1,font.lineHeight);
-            again=addRenderableWidget(new CoreButton(layout.padding(),layout.buttonY(),layout.buttonWidth(),layout.buttonHeight(),tr("continue_short"),b->{flow.continueWaiting(now());trace();}));
-            stop=addRenderableWidget(new CoreButton(layout.padding(),layout.buttonY(),layout.buttonWidth(),layout.buttonHeight(),tr("cancel_short"),b->cancel()));
-            placeButtons(layout);setInitialFocus(stop);
+
+        private boolean question(){
+            return flow.phase()==RestartReturn108.Phase.PROMPT||flow.loadingSlow(now());
         }
-        private void placeButtons(ReturnLayout110 layout){
-            boolean ask=question();again.visible=ask;again.active=ask;
-            int gap=layout.padding(),each=Math.max(1,Math.min(150,(width-3*gap)/2)),left=(width-2*each-gap)/2;
-            again.setX(left);again.setWidth(each);stop.setX(ask?left+each+gap:(width-layout.buttonWidth())/2);stop.setWidth(ask?each:layout.buttonWidth());
+
+        private Component status(){
+            String key=switch(flow.phase()){
+                case LOADING -> question()?"loading_question":"loading";
+                case CONNECTING -> "connecting";
+                case PROMPT -> "question";
+                default -> "waiting";
+            };
+            Component message=tr(key);
+            return question()&&!lastFailure.isBlank()
+                    ?Component.empty().append(message).append(Component.literal("\n")).append(tr("last_error",lastFailure))
+                    :message;
+        }
+
+        @Override protected void init(){
+            var footer=WorkbenchLayout.progress(width,height).footer();
+            int buttonHeight=Math.max(1,footer.height());
+            again=addRenderableWidget(button151(tr("continue_short"),b->{flow.continueWaiting(now());trace();},true)
+                    .bounds(footer.x(),footer.y(),1,buttonHeight).build());
+            stop=addRenderableWidget(button151(tr("cancel_short"),b->cancel())
+                    .bounds(footer.x(),footer.y(),1,buttonHeight).build());
+            placeButtons();
+        }
+
+        private void placeButtons(){
+            var footer=WorkbenchLayout.progress(width,height).footer();
+            boolean ask=question()&&footer.width()>28&&footer.height()>=font.lineHeight;
+            boolean newlyVisible=ask&&!again.visible;
+            again.visible=again.active=stop.visible=stop.active=ask;
+            int each=Math.max(1,(footer.width()-6)/2);
+            again.setWidth(each);
+            stop.setX(footer.x()+footer.width()-each);
+            stop.setWidth(each);
+            if(newlyVisible)setInitialFocus(again);
         }
         @Override public boolean isPauseScreen(){return false;}
         @Override public void onClose(){cancel();}
         @Override public void render(GuiGraphics g,int x,int y,float dt){
-            var rows=font.split(status(),Math.max(1,width-24));var layout=ReturnLayout110.of(width,height,Math.max(2,rows.size()),font.lineHeight);
-            if(!painterFailed)try{painter.render(g,width,height,(now()-started)/1000f+2f,layout.coreY(),layout.radius());}
-            catch(RuntimeException failed){painterFailed=true;Mared.LOGGER.warn("[Genesis return110] Core rendering disabled for this transition",failed);}
-            if(painterFailed)g.fillGradient(0,0,width,height,0xFF010104,0xFF050510);
-            g.drawCenteredString(font,"GENESIS",width/2,layout.titleY(),0xFFF0F1FC);
-            for(int i=0;i<Math.min(rows.size(),layout.rows());i++){
-                int rowY=layout.statusY()+(layout.rows()-Math.min(rows.size(),layout.rows()))*(font.lineHeight+2)/2+i*(font.lineHeight+2);
-                if(i==layout.rows()-1&&rows.size()>layout.rows())g.drawCenteredString(font,"…",width/2,rowY,0xFFBEC2D5);
-                else {var row=rows.get(i);g.drawString(font,row,(width-font.width(row))/2,rowY,0xFFBEC2D5,false);}
-            }
-            g.drawCenteredString(font,tr("attempt_short",flow.attempts()),width/2,layout.attemptY(),0xFF9EA6BA);placeButtons(layout);super.render(g,x,y,dt);
+            placeButtons();
+            Component hint=again.visible ? Component.empty()
+                    : flow.attempts()>0
+                    ? Component.empty().append(tr("attempt_short",flow.attempts())).append("   ·   ").append(tr("escape"))
+                    : tr("escape");
+            GenesisRestartPainter110.render(g,font,width,height,title,status(),hint,(now()-started)/1000.0);
+            super.render(g,x,y,dt);
         }
     }
 }

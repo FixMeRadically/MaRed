@@ -1,31 +1,177 @@
 package com.fixmer.mared.technology.server.setup;
-import com.fixmer.genesis.technology.server.remote.*;import com.fixmer.mared.gui2.framework.screen.MaredScreen;
-import net.minecraft.client.gui.GuiGraphics;import net.minecraft.client.gui.components.Button;import net.minecraft.client.gui.screens.Screen;import net.minecraft.network.chat.Component;
-import java.nio.file.Path;import java.util.*;
-/** Existing tools share one native entry; host paths never become game packet fields. */
+
+import com.fixmer.genesis.technology.server.remote.ServerApp104;
+import com.fixmer.genesis.technology.server.remote.ServerControl;
+import com.fixmer.genesis.technology.server.remote.ServerNavigation116;
+import com.fixmer.genesis.technology.server.remote.ServerNavigation116.LocalOwner;
+import com.fixmer.genesis.technology.server.remote.ServerNavigation116.Publication;
+import com.fixmer.mared.gui2.framework.render.TextUtils;
+import com.fixmer.mared.gui2.framework.screen.MaredScreen;
+import com.fixmer.mared.technology.editor.GenesisEditorVisuals;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
+
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
+import java.util.Objects;
+
+/** Owner-local actions and connected-server actions are bound to their separate scopes. */
 public final class ServerToolsScreen116 extends MaredScreen {
- private final Screen previous;private final boolean remoteOnly;private Object connection;private ServerNavigation116.LocalOwner local;private boolean reading,read;
- private Button publication,control,https,health,recovery,transition,access;private int left,w,body,scroll,maxScroll;
- public ServerToolsScreen116(Screen p,boolean remote){super(tr("tools"));previous=p;remoteOnly=remote;}
- private static Component tr(String k,Object...a){return ServerRouteScreen116.tr(k,a);}
- private Button button(String k,int x,int y,int width,Runnable action){return addRenderableWidget(button151(tr(k),b->action.run()).bounds(x,y,width,20).build());}
- @Override protected void init(){w=Math.max(80,Math.min(620,width-24));left=(width-w)/2;int half=(w-4)/2,y=36;
-  button("client_update",left,y,half,this::clientUpdate);button("restart_history",left+half+4,y,half,()->open151(new com.fixmer.mared.dev.client.RestartHistoryScreen97(parent151(this))));y+=26;
-  access=button("access",left,y,half,()->open151(new ServerAccessScreen88(parent151(this))));control=button("control",left+half+4,y,half,()->{if(local!=null&&local.owner()==ServerNavigation116.Owner.FOLDER104)open151(new FolderUpdateScreen118(parent151(this),local.root().getParent().getParent().toString(),false));else open151(new DedicatedPanelScreen75(parent151(this),local!=null));});y+=26;
-  publication=button("publication",left,y,half,()->{if(local!=null)open151(new PublicationScreen79(parent151(this),local.root().toString()));});https=button("https",left+half+4,y,half,()->{if(local!=null)open151(new HttpsScreen78(parent151(this),local.root().toString()));});y+=26;
-  health=button("health",left,y,half,()->{if(local!=null)open151(new PublicationHealthScreen80(parent151(this),local.root().toString(),this::adopt));});recovery=button("recovery",left+half+4,y,half,()->{if(local!=null)open151(new RecoveryScreen77(parent151(this),local.root().toString(),this::adopt));});y+=26;
-  transition=button("transition",left,y,w,()->open151(new TransitionScreen81(parent151(this),local!=null,local==null?"":local.root().toString(),label())));y+=26;addRenderableWidget(button151(Component.translatable("mared.auth153.copy"),button->minecraft.keyboardHandler.setClipboard(com.fixmer.mared.technology.permissions.MaopClient153.command())).bounds(left,y,w,20).build());body=y+30;if(!embedded151())button("back",left,height-26,w,this::onClose);tick();
- }
- private String label(){try{return DedicatedPanelService75.preferences().get("label").getAsString();}catch(Exception ignored){return "r1";}}
- private void adopt(String value){var p=DedicatedPanelService75.preferences();p.addProperty("root",value);DedicatedPanelService75.save(p);local=null;read=false;}
- private void inspect(){read=true;if(remoteOnly)return;String root;try{String folder=InPlaceServerService104.folder();root=folder.isBlank()?DedicatedPanelService75.preferences().get("root").getAsString():com.fixmer.genesis.technology.server.remote.ServerApp104.root(Path.of(folder)).toString();}catch(Exception ignored){return;}if(root.isBlank())return;reading=true;
-  Thread t=new Thread(()->{ServerNavigation116.LocalOwner found=null;try{var owner=ServerNavigation116.owner(Path.of(root));try{ServerNavigation116.requirePublisherOwner(owner.root());found=owner;}catch(Exception unavailable){}}catch(Exception ignored){}var result=found;minecraft.execute(()->{local=result;reading=false;});},"genesis-tools116");t.setDaemon(true);t.start();
- }
- private void clientUpdate(){var d=minecraft.getCurrentServer();String game=Objects.toString(d==null?RemoteService69.game():d.ip,"");String endpoint="";try{endpoint=ServerDirectory76.find(RemoteService69.root(),game);}catch(Exception ignored){}if(endpoint==null)endpoint="";if(endpoint.isEmpty()&&Objects.equals(game,RemoteService69.game()))endpoint=RemoteService69.endpoint();open151(new BootstrapScreen76(parent151(this),game,endpoint,null,false));}
- @Override public void tick(){if(access==null)return;if(connection!=minecraft.getConnection()){connection=minecraft.getConnection();if(remoteOnly){local=null;read=false;}}if(!read)inspect();if(DedicatedPanelService75.hasRemote())DedicatedPanelService75.poll(false,"");
-  boolean remote=DedicatedPanelService75.hasRemote(),legacy=ServerNavigation116.remote(remote,DedicatedPanelService75.remote(),DedicatedPanelService75.result(),System.currentTimeMillis())==ServerNavigation116.Destination.REMOTE_GENERATIONS,host=!remoteOnly&&local!=null&&!reading,busy=DedicatedPanelService75.busy();
-  publication.active=https.active=host&&!busy;health.active=recovery.active=host&&!busy&&local.owner()==ServerNavigation116.Owner.GENERATIONS75;control.active=!busy&&(host||legacy);transition.active=!busy&&(host&&local.owner()==ServerNavigation116.Owner.GENERATIONS75||legacy);access.active=remote&&DedicatedPanelService75.canRemote88("PING");
- }
- @Override public void onClose(){open151(previous);}@Override public boolean isPauseScreen(){return false;}@Override public boolean mouseScrolled(double x,double y,double dx,double dy){scroll=Math.max(0,Math.min(maxScroll,scroll+(int)(-dy*22)));return true;}
- @Override public void render(GuiGraphics g,int mx,int my,float dt){g.fill(0,0,width,height,panelBackground151());g.drawCenteredString(font,title,width/2,12,0xFFFFFFFF);var text=new ArrayList<Component>();text.add(tr("tools_help"));text.add(Component.translatable("mared.auth153.state."+com.fixmer.mared.technology.permissions.MaopClient153.state()));if(reading)text.add(tr("route.WAITING"));else if(local==null)text.add(tr("publisher_context"));else text.add(tr("owner_selected",local.root().toString()));var rows=new ArrayList<net.minecraft.util.FormattedCharSequence>();for(var line:text)rows.addAll(font.split(line,Math.max(1,w-8)));int bottom=Math.max(body,height-34),step=font.lineHeight+3;maxScroll=Math.max(0,rows.size()*step-(bottom-body));scroll=Math.min(scroll,maxScroll);if(bottom>body){g.enableScissor(left,body,left+w,bottom);int y=body-scroll;for(var row:rows){if(y+step>=body&&y<bottom)g.drawString(font,row,left,y,0xFFCCD0DC,false);y+=step;}g.disableScissor();}super.render(g,mx,my,dt);}
+    private record Host(LocalOwner owner,Publication release,boolean reading,String problem) {}
+    private final Screen previous;
+    private final boolean remote;
+    private final String folder;
+    private final Path server,legacy;
+    private final Object connection;
+    private volatile Host host=new Host(null,null,false,"");
+    private long next;
+    private Button apply,release,https,history,rights,extra;
+    private int left,span;
+
+    public ServerToolsScreen116(Screen previous,boolean remote) {
+        this(previous,remote,remote?"":InPlaceServerService104.folder());
+    }
+
+    public ServerToolsScreen116(Screen previous,boolean remote,String folder) {
+        super(tr("title"));
+        this.previous=previous;
+        this.remote=remote;
+        this.folder=remote?"":ServerControl.scope(folder);
+        server=path(this.folder);
+        legacy=remote||server!=null?null:path(SimpleServerService103.pref("root"));
+        connection=Minecraft.getInstance().getConnection();
+    }
+
+    private static Path path(String value) {
+        try { return value.isBlank()?null:Path.of(value).toAbsolutePath().normalize(); }
+        catch (InvalidPathException invalid) { return null; }
+    }
+
+    private static Component tr(String key,Object...args) {
+        return Component.translatable("mared.servertools."+key,args);
+    }
+
+    private Button button(String label,int x,int y,int w,Runnable run) {
+        return addRenderableWidget(button151(tr(label),b -> run.run()).bounds(x,y,Math.max(1,w),20).build());
+    }
+
+    @Override protected void init() {
+        span=Math.min(620,Math.max(1,width-24));
+        left=(width-span)/2;
+        int half=(span-5)/2,right=left+half+5,remain=span-half-5;
+        apply=button("apply",left,85,half,this::application);
+        release=button("publish",right,85,remain,this::publication);
+        https=button("https",left,111,half,this::https);
+        history=button("history",right,111,remain,this::history);
+        rights=button("rights",left,137,half,this::rights);
+        extra=button("renew",right,137,remain,this::renew);
+        button("back",left,height-27,span,this::onClose);
+        tick();
+    }
+
+    private boolean same() {
+        return remote?connection!=null && minecraft.getConnection()==connection
+                : server==null || folder.equals(ServerControl.scope(InPlaceServerService104.folder()));
+    }
+
+    private void inspect() {
+        if (host.reading() || !same() || remote || server==null && legacy==null) return;
+        next=System.nanoTime()+4_000_000_000L;
+        var previous=host;
+        host=new Host(previous.owner(),previous.release(),true,previous.problem());
+        Thread.ofPlatform().daemon().name("genesis-server-tools").start(() -> {
+            LocalOwner found=null;
+            try {
+                Path path=server==null?legacy:ServerApp104.root(server);
+                if (!java.nio.file.Files.isRegularFile(path.resolve("owner75"))) {
+                    host=new Host(null,null,false,"needs_start");
+                    return;
+                }
+                found=ServerNavigation116.owner(path);
+                ServerNavigation116.requirePublisherOwner(path);
+                host=new Host(found,ServerNavigation116.activePublication(found).orElse(null),false,"");
+            } catch (Exception unavailable) { host=new Host(null,null,false,"owner_unavailable"); }
+        });
+    }
+
+    private LocalOwner selected() { return same()?host.owner():null; }
+
+    private void application() {
+        if (!same()) return;
+        if (remote) {
+            open151(new FolderUpdateScreen118(this,"",true));
+        } else if (server!=null) {
+            open151(new AutoDeploymentScreen156(this,null));
+        } else if (legacy!=null) {
+            open151(new DedicatedPanelScreen75(this,true));
+        }
+    }
+
+    private void publication() {
+        var owner=selected();
+        if (owner!=null) open151(new PublicationScreen79(this,owner.root().toString(),host.release()==null));
+    }
+
+    private void https() {
+        var owner=selected();
+        if (owner!=null || same() && server!=null) try {
+            String root=owner==null?ServerApp104.root(server).toString():owner.root().toString();
+            open151(new HttpsScreen78(this,root));
+        } catch (java.io.IOException unsafe) { host=new Host(null,null,false,"owner_unavailable"); }
+    }
+
+    private void history() {
+        if (!same()) return;
+        if (remote || server!=null) open151(new ServerHistoryScreen(this,server));
+        else if (legacy!=null) open151(new DedicatedPanelScreen75(this,true));
+    }
+
+    private void rights() {
+        if (!same()) return;
+        open151(new ServerAccessScreen88(this,remote?"":Objects.toString(server==null?legacy:server,"")));
+    }
+
+    private void renew() {
+        var owner=selected();
+        if (owner!=null) open151(new RenewalScreen85(this,owner.root().toString()));
+    }
+
+    @Override public void tick() {
+        if (rights==null) return;
+        boolean valid=same();
+        if (valid && remote) DedicatedPanelService75.poll(false,"");
+        if (valid && !remote && System.nanoTime()-next>=0) inspect();
+        var owner=selected();
+        var view=remote?DedicatedPanelService75.remote():java.util.Map.<String,String>of();
+        boolean connected=valid && remote && DedicatedPanelService75.hasRemote();
+        apply.active=valid && (remote?connected && "true".equals(view.get("inplace104")):server!=null || owner!=null);
+        release.visible=https.visible=extra.visible=!remote;
+        release.active=extra.active=owner!=null && !DedicatedPanelService75.busy();
+        https.active=valid && !remote && (server!=null || owner!=null);
+        history.active=valid && (remote?connected:server!=null || owner!=null);
+        rights.active=valid && (remote?connected:server!=null || legacy!=null);
+    }
+
+    @Override public void onClose() { open151(previous); }
+    @Override public boolean isPauseScreen() { return false; }
+
+    @Override public void render(GuiGraphics g,int mx,int my,float dt) {
+        header151(g,title,left);
+        String scope=remote?(minecraft.getCurrentServer()==null?"":minecraft.getCurrentServer().ip)
+                :Objects.toString(server==null?legacy:server,"");
+        Component target=scope.isBlank()?tr(remote?"connected":"choose"):Component.literal(scope);
+        g.drawString(font,TextUtils.ellipsize(font,target.getString(),span),left,42,GenesisEditorVisuals.dim(),false);
+        var current=host;
+        Component detail;
+        if (!same()) detail=tr("changed");
+        else if (remote) detail=tr("connected_help");
+        else if (current.release()!=null) detail=tr("active_release",current.release().label());
+        else if (!current.problem().isEmpty()) detail=tr(current.problem());
+        else detail=tr(current.reading()?"reading":"no_release");
+        g.drawString(font,TextUtils.ellipsize(font,detail.getString(),span),left,61,GenesisEditorVisuals.text(),false);
+        super.render(g,mx,my,dt);
+    }
 }

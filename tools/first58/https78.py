@@ -45,14 +45,13 @@ def check(project,root,public,cert,key,bind,java):
  if not cert.is_file() or not key.is_file() or not 1<=cert.stat().st_size<=1048576 or not 1<=key.stat().st_size<=1048576:raise ValueError('HTTPS78_CERTIFICATE_FILES')
  try:ip=ipaddress.ip_address(bind)
  except ValueError:raise ValueError('HTTPS78_BIND') from None
- if str(ip)!=bind or s['auth']=='false' and not ip.is_loopback:raise ValueError('HTTPS78_OFFLINE_LOOPBACK')
+ if str(ip)!=bind:raise ValueError('HTTPS78_BIND')
+ if base.legacy_local_only(s) and not ip.is_loopback:raise ValueError('HTTPS78_OFFLINE_LOOPBACK')
  info=public_info(project,java,public,historical=True) if (root/'owner118').exists() else public_info(project,java,public)
- if info['minecraft']!=s['minecraft'] or info['neoforge']!=s['neoforge'] or urllib.parse.urlsplit('minecraft://'+info['game']).port!=int(s['port']):raise ValueError('HTTPS78_VERSION_OR_GAME')
+ if info['minecraft']!=s['minecraft'] or info['neoforge']!=s['neoforge'] or not base.published_port_matches(s,info['game']):raise ValueError('HTTPS78_VERSION_OR_GAME')
  url=urllib.parse.urlsplit(info['endpoint']);port=url.port or 443
  if sha(public/'public.der',256)!=sha(root/'publisher73/public.der',256):raise ValueError('HTTPS78_PUBLISHER')
- if s['auth']=='false':
-  hostname=(url.hostname or '').lower()
-  if hostname not in {'localhost','127.0.0.1','::1'}:raise ValueError('HTTPS78_OFFLINE_LOOPBACK')
+ if base.legacy_local_only(s) and not base.local_routes(info['game'],info['endpoint']):raise ValueError('HTTPS78_OFFLINE_LOOPBACK')
  if set(p.name for p in public.iterdir())!={'public.der','offer.bin','offer.sig',info['archive']}:raise ValueError('HTTPS78_PUBLIC_FILES')
  certificate=java_check(project,java,'inspect',cert,info['endpoint'])
  try:

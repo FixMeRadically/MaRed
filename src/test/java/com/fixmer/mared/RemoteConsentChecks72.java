@@ -13,6 +13,49 @@ public final class RemoteConsentChecks72 {
     private static Session session(){return new Session(UUID.randomUUID(),UUID.randomUUID());}
     private static RemoteConsent72 round(Session...s){return new RemoteConsent72(UUID.randomUUID(),offer(),List.of(s),0);}
     private static Choice choice(Frame f,UUID request,boolean yes){return new Choice(f.round(),f.release(),f.sha(),f.ticket(),request,yes);}
+    private static void routes() throws Exception {
+        check(!RemoteJoinRoute.requiresConfirmation("PLAY.example.org", "play.example.org:25565"));
+        check(!RemoteJoinRoute.requiresConfirmation("127.0.0.1:25570", "[::1]:25570"));
+        check(!RemoteJoinRoute.requiresConfirmation("[2001:0db8::5]", "[2001:db8::5]:25565"));
+        check(RemoteJoinRoute.requiresConfirmation("[fe80::1%5]", "[fe80::1%6]:25565"));
+        check(RemoteJoinRoute.requiresConfirmation("127.0.0.1:25565", "play.example.org:25570"));
+        check(RemoteJoinRoute.requiresConfirmation("play.example.org:25565", "play.example.org:25570"));
+        check(RemoteJoinRoute.normalize("bücher.example").equals("xn--bcher-kva.example:25565"));
+        check(RemoteJoinRoute.normalize("2001:db8::5").equals("[2001:db8::5]:25565"));
+        refuse(() -> RemoteJoinRoute.normalize("user@play.example.org"));
+        refuse(() -> RemoteJoinRoute.normalize("play.example.org:65536"));
+        refuse(() -> RemoteJoinRoute.normalize("play.example.org?token=example"));
+        check(RemoteJoinRoute.canUse("localhost:25570", "[::1]:25570", "LOCAL_OFFLINE"));
+        check(!RemoteJoinRoute.canUse("localhost:25565", "[::1]:25570", "LOCAL_OFFLINE"));
+        check(!RemoteJoinRoute.canUse("192.168.0.2", "192.168.0.2:25565", "LOCAL_OFFLINE"));
+        check(!RemoteJoinRoute.canUse("localhost:25570", "[::1]:25570", "OTHER"));
+
+        Path cache = Files.createTempDirectory("remote72-routes-");
+        try {
+            Session person = session(), guest = session();
+            Frame frame = round(person).frame(person, 0);
+            var cfg = new HashMap<>(Map.ofEntries(
+                    Map.entry("game", frame.game()), Map.entry("endpoint", frame.endpoint()), Map.entry("signer", frame.signer()),
+                    Map.entry("distribution", frame.distribution().toString()), Map.entry("instance", frame.instance().toString()),
+                    Map.entry("round", frame.round().toString()), Map.entry("ticket", frame.ticket().toString()),
+                    Map.entry("release", frame.release().toString()), Map.entry("archive", frame.sha()),
+                    Map.entry("client", UUID.randomUUID().toString()), Map.entry("account", person.player().toString()),
+                    Map.entry("authMode", "ONLINE")));
+            String lan = "192.168.1.5:25566";
+            check(!RemoteJoinRoute.remembered(cache, lan, frame, person.player()));
+            RemoteJoinRoute.remember(cache, lan, cfg);
+            check(RemoteJoinRoute.remembered(cache, lan, frame, person.player()));
+            check(!RemoteJoinRoute.remembered(cache, lan, frame, guest.player()));
+            check(!RemoteJoinRoute.remembered(cache, "192.168.1.5:25565", frame, person.player()));
+            check(!RemoteJoinRoute.remembered(cache, lan, round(person).frame(person, 0), person.player()));
+            cfg.put("authMode", "LOCAL_OFFLINE");
+            refuse(() -> RemoteJoinRoute.remember(cache, lan, cfg));
+        } finally {
+            try (var files = Files.walk(cache)) {
+                for (Path path : files.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);
+            }
+        }
+    }
     private static void unit()throws Exception{
         Session a=session(),b=session();var r=round(a,b);Frame f=r.frame(a,0);check(f.remaining()==30000&&f.decision().equals("PENDING"));check(r.stats(0).cohort()==2&&r.stats(0).pending()==2);
         check(!r.disconnect(a,29999));check(r.disconnect(a,30000));check(r.frame(a,30000).decision().equals("EXPIRED"));check(!r.choose(a,choice(f,UUID.randomUUID(),true),30000));check(r.stats(30000).expired()==2);
@@ -26,7 +69,8 @@ public final class RemoteConsentChecks72 {
         var empty=round();check(empty.stats(0).cohort()==0);empty.bind(a,1);check(empty.stats(1).cohort()==0&&empty.stats(1).late()==1);
         var window=offer();RemoteConsent72.requireWindow(window,window.expires()-30000);checks++;refuse(()->RemoteConsent72.requireWindow(window,window.expires()-29999));
         var serial=round(a);check(serial.frame(a,10).serial()<serial.frame(a,20).serial());
-        System.out.println("Remote72 consent core checks passed: "+checks+"; session identities and clock were explicit inputs, not Minecraft runtime.");
+        routes();
+        System.out.println("Remote72 consent and reconnect route checks passed: "+checks+"; session identities and clock were explicit inputs, not Minecraft runtime.");
     }
     public static void main(String[] args)throws Exception{
         if(args.length==0){unit();return;}Path folder=Path.of(args[0]);var o=RemoteConsent72.verifyPublished(folder,"1.21.1","21.1.264");check(o.sequence()==2);refuse(()->RemoteConsent72.verifyPublished(folder,"1.21.1","21.1.999"));refuse(()->RemoteConsent72.verifyPublished(folder,"1.21.2","21.1.264"));System.out.println("Remote72 actual signed publication checks passed: "+checks);

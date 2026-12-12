@@ -47,7 +47,7 @@ public final class ServerDiagnostics105 {
         try {
             FirstLaunchFiles.privateMode(temporary);
             var files = new ArrayList<Path>();
-            for (String name : List.of("controller.log", "launch.log", "launcher.log", "setup-error.log", "helper-error106.log", "helper-warning106.log", "premain106-error.log", "bootstrap106.log", "auto-launch106.log", "console-launch106.log", "status.json", "update115.json", "update115-verification.log", "rollout118.json", "folder118-status.json")) {
+            for (String name : List.of("controller.log", "launch.log", "launcher.log", "setup-error.log", "helper-error106.log", "helper-warning106.log", "recovery161.log", "review104.log", "premain106-error.log", "bootstrap106.log", "auto-launch106.log", "console-launch106.log", "status.json", "update115.json", "update115-verification.log", "rollout118.json", "folder118-status.json", "baseline118.json")) {
                 Path file = logs.resolve(name);
                 if (Files.exists(file, LinkOption.NOFOLLOW_LINKS)) files.add(file);
             }

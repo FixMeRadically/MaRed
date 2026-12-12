@@ -1,5 +1,7 @@
 package com.fixmer.mared;
+import com.fixmer.genesis.technology.editor.CodeSyntaxLexer;
 import com.fixmer.mared.gui2.framework.components.editor.*;
+import com.fixmer.mared.gui2.framework.theme.MaredThemeRegistry;
 import com.fixmer.mared.gui2.studio.action.*;
 import com.fixmer.mared.services.threading.*;
 import java.util.concurrent.*;
@@ -13,7 +15,109 @@ public final class AuditEditorChecks111 {
         long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
         while(!condition.call()){if(System.nanoTime()>end)throw new AssertionError("editor111 timeout");Thread.sleep(2);}
     }
+    private static void documentReplays() {
+        var document = new EditorDocument();
+        var history = new EditorHistory();
+        document.setValue("left😀\nmiddle\nright");
+        int initialRevision = document.contentVersion();
+        int indexedOffset = document.codePointOffset(2, 3);
+        var replacement = new Edit(1, 0, "middle", "β\r\nγ", 1, 0, 2, 1);
+        document.applyEdit(replacement);
+        history.record(replacement);
+        ok(document.getValue().equals("left😀\nβ\nγ\nright"));
+        ok(document.changedLineSince(initialRevision) == 1);
+        ok(document.codePointOffset(3, 3) == indexedOffset - 3);
+        ok(java.util.Arrays.equals(document.codePointPosition(indexedOffset - 3), new int[]{3, 3}));
+        ok(history.undo(document));
+        ok(document.getValue().equals("left😀\nmiddle\nright"));
+        ok(history.redo(document));
+
+        document.replaceRange(1, 0, 2, 1, "x\ny");
+        int revision = document.contentVersion();
+        long retained = history.retainedCharacters();
+        ok(!history.undo(document));
+        ok(history.undoSize() == 1 && history.redoSize() == 0);
+        ok(history.retainedCharacters() == retained && document.contentVersion() == revision);
+        ok(document.getValue().equals("left😀\nx\ny\nright"));
+        document.replaceRange(2, 1, 1, 0, "ignored");
+        document.replaceRange(1, -1, 2, 1, "ignored");
+        ok(document.contentVersion() == revision);
+        ok(java.util.Arrays.equals(document.codePointPosition(Integer.MAX_VALUE), new int[]{3, 5}));
+
+        history.clear();
+        document.setValue("\uD83D\n\uDE00");
+        var join = new Edit(0, 1, "\n", "", 0, 1, 0, 1);
+        document.applyEdit(join);
+        history.record(join);
+        ok(document.getValue().equals("😀") && document.cursorCol() == 0);
+        ok(history.undo(document) && document.getValue().equals("\uD83D\n\uDE00"));
+        ok(history.redo(document) && document.getValue().equals("😀"));
+
+        document.setValue("head\n" + "a\n".repeat(20_000) + "end");
+        document.codePointOffset(20_001, 3);
+        int beforeBulk = document.contentVersion();
+        document.replaceRange(1, 0, 15_001, 0, "β\rγ\r\n");
+        ok(document.lineCount() == 5_004 && document.line(1).equals("β") && document.line(2).equals("γ"));
+        ok(document.changedLineSince(beforeBulk) == 1 && document.contentVersion() == beforeBulk + 1);
+        int last = document.lineCount() - 1;
+        ok(java.util.Arrays.equals(document.codePointPosition(document.codePointOffset(last, 3)), new int[]{last, 3}));
+    }
+
+    private static void syntaxHighlighting() {
+        var document = new EditorDocument();
+        var previousTheme = MaredThemeRegistry.active();
+        try {
+            MaredThemeRegistry.setActive("dark");
+            var script = SpanResolver.forFile("logic.MR", false, false, 0xffdddddd, SpanResolver.plain());
+            var function = SpanResolver.forFile("main.MCFUNCTION", false, false, 0xffdddddd, script);
+            ok(script == MaredScriptSpanResolver.INSTANCE && script != function);
+            ok(SpanResolver.forFile("commands.txt", true, false, 0xffdddddd, function) == script);
+
+            String interpolation = "$" + "{join (\"}\", $arg)}";
+            String line = "say " + interpolation + "; log 1.5e-2 // comment";
+            var spans = script.resolveSpans(0, line, document);
+            ok(spans.stream().anyMatch(span -> span.start() == 4 && span.end() == 4 + interpolation.length()));
+            int commentStart = line.indexOf("//");
+            ok(spans.stream().anyMatch(span -> span.start() == commentStart && span.end() == line.length()));
+            ok(spans == script.resolveSpans(0, line, document));
+            MaredThemeRegistry.setActive("light");
+            ok(spans.getFirst().color() != script.resolveSpans(0, line, document).getFirst().color());
+
+            String macro = "$function #maps:start $(name)//rest";
+            var functionSpans = function.resolveSpans(0, macro, document);
+            int macroStart = macro.indexOf("$("), slash = macro.indexOf("//");
+            ok(functionSpans.stream().anyMatch(span -> span.start() == macroStart && span.end() == slash));
+            ok(functionSpans.stream().noneMatch(span -> span.start() == slash && span.end() == macro.length()));
+            ok(function.resolveSpans(0, "  # text", document).getFirst().start() == 2);
+            ok(function.resolveSpans(0, "a ".repeat(1500), document).isEmpty());
+
+            var syntax = new CodeSyntaxSpanResolver(CodeSyntaxLexer.Language.JAVA, false, 0xffdddddd);
+            document.setValue("/*" + "x".repeat(40_000) + "\ninside\n*/ class Z {}");
+            ok(syntax.resolveSpans(0, document.line(0), document).isEmpty());
+            var following = syntax.resolveSpans(1, document.line(1), document);
+            ok(following.size() == 1 && following.getFirst().color() == syntax.color(CodeSyntaxLexer.Kind.COMMENT));
+            document.replaceRange(0, 0, 0, 2, "//");
+            following = syntax.resolveSpans(1, document.line(1), document);
+            ok(following.size() == 1 && following.getFirst().color() != syntax.color(CodeSyntaxLexer.Kind.COMMENT));
+            ok(SpanResolver.forFile("Test.java", false, true, 0xff101010, syntax) == syntax);
+            ok(syntax.baseColor() == 0xff101010);
+
+            for (var language : CodeSyntaxLexer.Language.values()) {
+                var state = CodeSyntaxLexer.State.NORMAL;
+                for (String source : new String[]{"key = value\\", "class Name {", " /* start", "end */ \"\"\"", "quoted", "\"\"\" end"}) {
+                    var parsed = CodeSyntaxLexer.lex(language, source, state);
+                    ok(parsed.next().equals(CodeSyntaxLexer.stateAfter(language, source, state)));
+                    state = parsed.next();
+                }
+            }
+        } finally {
+            MaredThemeRegistry.setActive(previousTheme);
+        }
+    }
+
     public static void main(String[] args)throws Exception{
+        documentReplays();
+        syntaxHighlighting();
         for(String symbol:new String[]{"😀","𝄞","𐐷","a","я"}){
             EditorDocument d=new EditorDocument();String original="x"+symbol+"y";d.setValue(original);d.setCursor(0,1+symbol.length());
             d.deleteBeforeCursor();ok(d.getValue().equals("xy"));ok(d.cursorCol()==1);

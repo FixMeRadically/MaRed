@@ -7,10 +7,22 @@ import com.fixmer.genesis.technology.scripts.SourceProjects;
 import com.fixmer.genesis.technology.scripts.SourceProjects.*;
 import com.fixmer.mared.MaredLang;
 import com.fixmer.genesis.technology.editor.ProjectFileTree;
+import com.fixmer.genesis.technology.editor.FileTreeBranches;
+import com.fixmer.genesis.technology.editor.DocumentTabs;
+import com.fixmer.mared.gui2.framework.render.TextUtils;
+import com.fixmer.genesis.technology.editor.WorkbenchTheme;
 import com.fixmer.genesis.technology.storage.RepositoryPath;
+import com.fixmer.genesis.technology.creation.ModSectionTemplates;
 import com.fixmer.mared.gui2.framework.core.*;
 import com.fixmer.mared.gui2.framework.components.editor.MaredMultiLineEditBox;
+import com.fixmer.mared.gui2.framework.components.editor.SpanResolver;
 import com.fixmer.mared.gui2.framework.overlay.*;
+import com.fixmer.mared.gui2.framework.render.FileIcons;
+import com.fixmer.mared.gui2.launcher.MaredScreenManager;
+import com.fixmer.mared.technology.editor.WorkbenchPaint;
+import com.fixmer.mared.technology.world.WorldPreviewLauncher;
+import com.fixmer.genesis.technology.editor.EditorLayout.Rect;
+import com.fixmer.genesis.technology.editor.WorkbenchTheme.Role;
 import com.fixmer.mared.gui2.studio.panels.workspace.DocumentSession;
 import net.neoforged.fml.loading.FMLPaths;
 import java.util.*;
@@ -32,8 +44,10 @@ public final class ScriptProjectEditor extends MaredComponent implements Disposa
     private record StartHit(MaredBounds bounds,Runnable action) {}
     private List<StartHit> startHits=List.of();
     private int startScroll,startMaxScroll;
-    private record TabHit(Key key,int x,int width) {}
+    private static final int TAB_HEIGHT=21, PATH_HEIGHT=17, EDITOR_TOP=TAB_HEIGHT+PATH_HEIGHT;
+    private record TabHit(Key key,Rect area,Rect close) {}
     private List<TabHit> tabHits=List.of();
+    private DocumentTabs.Strip tabStrip;
     private final Map<String,Key> selectedDocuments=new HashMap<>();
     private int tabOffset;
     private boolean revealTab;
@@ -133,43 +147,222 @@ public final class ScriptProjectEditor extends MaredComponent implements Disposa
         rightEditor=new MaredMultiLineEditBox(0,0,1,1,accent(),()->changedPane(true));
         editor=leftEditor;leftEditor.setEditable(false);rightEditor.setEditable(false);BackgroundAutoApply.editorOpened(this);Mared.LOGGER.info("[Genesis Scripts] editor assist v33 loaded");Mared.LOGGER.info("[Genesis UI] usability v34 loaded");
     }
-    private com.fixmer.mared.technology.workspace.live122.WorkspaceScreen122 shared132;
-    private String sharedId132="",sharedStamp132="",localProject132="";
-    private boolean sharedActive132(){return shared132!=null&&project!=null&&project.id().equals(sharedId132);}
-    public void joinShared132(com.fixmer.mared.technology.workspace.live122.WorkspaceScreen122 shared){
-        if(shared==null||disposed||commandsMode133!="COMMANDS".equals(shared.context132().get("mode133")))return;
-        if(!workspaceLoaded||pending!=null){requestedShared132=shared;return;}
-        if(shared132!=shared){if(shared132!=null)shared132.releaseViews132();localProject132=project==null?"":project.id();shared132=shared;sharedId132=shared.context132().getOrDefault("actor","").equals(shared.context132().get("owner"))&&!shared.context132().getOrDefault("source132","").isEmpty()?shared.context132().get("source132"):"shared-"+shared.context132().get("project");sharedStamp132="";}
+    private com.fixmer.mared.technology.workspace.live122.WorkspaceEditorSession shared132, requestedShared132;
+    private record SharedJump(String path,int line) {}
+    private SharedJump sharedJump;
+    private long sharedOpen;
+    private String sharedId132="", localProject132="", sourceProject132="";
+    private Project hiddenLocal132;
+    private List<String> sharedFiles132=List.of();
+
+    private boolean sharedActive132() {
+        return shared132!=null && project!=null && project.id().equals(sharedId132);
+    }
+
+    public void openWorkspace() {
+        var mc=net.minecraft.client.Minecraft.getInstance();
+        var previous=mc.screen;
+        String source=project==null || sharedActive132() ? null : project.id();
+        MaredScreenManager.open(new com.fixmer.mared.technology.workspace.live122.WorkspaceScreen122(previous,source,commandsMode133));
+    }
+
+    public void joinShared132(com.fixmer.mared.technology.workspace.live122.WorkspaceEditorSession shared) {
+        if(shared==null || disposed || commandsMode133!="COMMANDS".equals(shared.context132().get("mode133"))) return;
+        if(!workspaceLoaded || pending!=null) {
+            if(requestedShared132!=shared) sharedJump=null;
+            requestedShared132=shared;
+            return;
+        }
+        if(shared132==shared && sharedActive132()) return;
+        Key previous=active;
+        if(shared132!=shared) {
+            String local=sharedActive132()?localProject132:project==null?"":project.id();
+            detachShared132(false);
+            localProject132=local;
+            shared132=shared;
+            sharedId132="shared-"+shared.context132().get("project");
+            sourceProject132=Objects.equals(shared.context132().get("actor"),shared.context132().get("owner"))
+                    ? shared.context132().getOrDefault("source132","") : "";
+        }
         applyShared132();
-        if(active!=null&&shared.files132().contains(active.file))open(active.file);else if(!shared.files132().isEmpty())open(shared.files132().stream().sorted(Comparator.comparing((String f)->!f.startsWith("src/"))).findFirst().orElseThrow());
+        if(sharedJump!=null) {
+            var target=sharedJump;
+            sharedJump=null;
+            openSharedFile132(target.path(),target.line());
+            return;
+        }
+        var text=sharedFiles132.stream().filter(com.fixmer.genesis.technology.scripts.GradleProjectImport::editable).toList();
+        if(previous!=null && text.contains(previous.file)) open(previous.file);
+        else text.stream().sorted(Comparator.comparing((String file)->!file.startsWith("src/"))).findFirst().ifPresent(this::open);
     }
-    private com.fixmer.mared.technology.workspace.live122.WorkspaceScreen122 requestedShared132;
-    private void applyShared132(){
-        if(shared132==null)return;var paths=shared132.files132();Language language=paths.stream().anyMatch(f->f.endsWith(".java"))?Language.JAVA:paths.stream().anyMatch(f->f.endsWith(".py"))?Language.PYTHON:paths.stream().anyMatch(f->f.endsWith(".rs"))?Language.RUST:Language.CPP;if(!commandsMode133&&!shared132.context132().getOrDefault("direction147","mods").equals("mods"))language=Language.FILES;Project virtual=new Project(sharedId132,language);
-        var catalog=new ArrayList<>(projects.stream().filter(p->!p.id().equals(sharedId132)).toList());catalog.add(virtual);projects=List.copyOf(catalog);
-        if(active!=null&&active.project.equals(sharedId132)&&!paths.contains(active.file)){active=null;editor.attachDocument(null,null,null);}
-        applyProjectFiles(new ProjectFiles(virtual,paths,"",false,"build",ProjectFileTree.of(paths),false,false,null));
-        if(sharedStamp132.isEmpty()){filesPane.openedProjects.add(sharedId132);filesPane.setExpanded(true);}sharedStamp132=paths.toString();
-    }
-    public void openSharedFile132(String path,int line){if(!sharedActive132())return;open(path,()->{var d=documents.get(active);if(d!=null)d.document.setCursor(Math.max(0,Math.min(d.document.lineCount()-1,line-1)),0);});}
-    private void tickShared132(){
-        if(shared132==null&&requestedShared132==null&&com.fixmer.mared.technology.workspace.live122.WorkspaceIntegrated132.current132()!=null&&commandsMode133=="COMMANDS".equals(com.fixmer.mared.technology.workspace.live122.WorkspaceIntegrated132.current132().context132().get("mode133")))requestedShared132=com.fixmer.mared.technology.workspace.live122.WorkspaceIntegrated132.current132();
-        if(requestedShared132!=null&&workspaceLoaded&&pending==null){var requested=requestedShared132;requestedShared132=null;joinShared132(requested);}
+
+    private void applyShared132() {
         if(shared132==null)return;
-        if(com.fixmer.mared.technology.workspace.live122.WorkspaceIntegrated132.current132()!=shared132){shared132.releaseViews132();boolean temporary=sharedId132.startsWith("shared-");if(temporary){String oldId=sharedId132;documents.keySet().removeIf(k->k.project.equals(oldId));projects=projects.stream().filter(p->!p.id().equals(oldId)).toList();if(project!=null&&project.id().equals(oldId)){project=null;active=null;editor.attachDocument(null,null,null);filesPane.prune();}}shared132=null;sharedId132="";message="";return;}
-        if(sharedActive132()){
-            if(!sharedStamp132.equals(shared132.files132().toString()))applyShared132();
-            message=shared132.status132();
-            for(var entry:documents.entrySet())if(entry.getKey().project.equals(sharedId132))entry.getValue().recomputeDirty();
-            shared132.display132(panes.left()==null?"":panes.left().file,leftEditor,splitVisible&&panes.right()!=null?panes.right().file:"",splitVisible?rightEditor:null);
-        }else shared132.releaseViews132();
+        var paths=shared132.files132();
+        Language language=paths.stream().anyMatch(f->f.endsWith(".java"))?Language.JAVA
+                :paths.stream().anyMatch(f->f.endsWith(".py"))?Language.PYTHON
+                :paths.stream().anyMatch(f->f.endsWith(".rs"))?Language.RUST:Language.CPP;
+        if(!commandsMode133 && !shared132.context132().getOrDefault("direction147","mods").equals("mods"))
+            language=Language.FILES;
+        var virtual=new Project(sharedId132,language);
+        var catalog=new ArrayList<Project>();
+        for(var item:projects) {
+            if(item.id().equals(sourceProject132)) hiddenLocal132=item;
+            else if(!item.id().equals(sharedId132)) catalog.add(item);
+        }
+        catalog.add(virtual);
+        projects=List.copyOf(catalog);
+        documents.keySet().removeIf(key->key.project.equals(sharedId132) && !paths.contains(key.file));
+        var remembered=selectedDocuments.get(sharedId132);
+        if(remembered!=null && !paths.contains(remembered.file)) selectedDocuments.remove(sharedId132);
+        if(active!=null && active.project.equals(sharedId132) && !paths.contains(active.file)) {
+            active=null;
+            editor.attachDocument(null,null,null);
+        }
+        boolean entering=!sharedActive132();
+        applyProjectFiles(new ProjectFiles(virtual,paths,"",false,"build",ProjectFileTree.of(paths),false,false,null));
+        sharedFiles132=paths;
+        if(entering) {
+            filesPane.openedProjects.add(sharedId132);
+            filesPane.setExpanded(true);
+        }
     }
-    private void sharedChange132(){if(shared132!=null)for(var key:documents.keySet())if(key.project.equals(sharedId132))shared132.changed132(key.file);}
+
+    private void detachShared132(boolean restoreLocal) {
+        if(shared132==null) return;
+        shared132.releaseViews132();
+        boolean wasActive=sharedActive132();
+        String oldId=sharedId132;
+        documents.keySet().removeIf(key->key.project.equals(oldId));
+        selectedDocuments.remove(oldId);
+        var catalog=new ArrayList<>(projects.stream().filter(item->!item.id().equals(oldId)).toList());
+        if(hiddenLocal132!=null && catalog.stream().noneMatch(item->item.id().equals(hiddenLocal132.id()))) catalog.add(hiddenLocal132);
+        projects=List.copyOf(catalog);
+        shared132=null;
+        sharedId132=sourceProject132="";
+        sharedFiles132=List.of();
+        hiddenLocal132=null;
+        if(wasActive) {
+            project=null;
+            active=null;
+            editor.attachDocument(null,null,null);
+            editor.setEditable(false);
+            filesPane.prune();
+            if(restoreLocal && pending==null) projects.stream().filter(item->item.id().equals(localProject132))
+                    .findFirst().ifPresent(this::choose);
+        }
+        message="";
+    }
+
+    public void openSharedFile132(String path,int line) {
+        if(!sharedActive132()) {
+            if(requestedShared132!=null) sharedJump=new SharedJump(path,line);
+            return;
+        }
+        open(path,()->{
+            var document=documents.get(new Key(sharedId132,path));
+            if(document!=null) document.document.setCursor(Math.max(0,Math.min(document.document.lineCount()-1,line-1)),0);
+        });
+    }
+
+    private void tickShared132() {
+        var current=com.fixmer.mared.technology.workspace.live122.WorkspaceIntegrated132.current132();
+        if(shared132!=null && current!=shared132) detachShared132(true);
+        if(requestedShared132!=null && requestedShared132!=current) {
+            requestedShared132=null;
+            sharedJump=null;
+        }
+        if(shared132==null && current!=null && commandsMode133=="COMMANDS".equals(current.context132().get("mode133")))
+            requestedShared132=current;
+        if(requestedShared132!=null && workspaceLoaded && pending==null) {
+            var requested=requestedShared132;
+            requestedShared132=null;
+            joinShared132(requested);
+        }
+        if(shared132==null)return;
+        if(sharedActive132()) {
+            if(!sharedFiles132.equals(shared132.files132())) applyShared132();
+            message=shared132.status132();
+            shared132.display132(panes.left()==null?"":panes.left().file,leftEditor,
+                    splitVisible&&panes.right()!=null?panes.right().file:"",splitVisible?rightEditor:null);
+        } else shared132.releaseViews132();
+    }
+
+    private void sharedChange132() {
+        if(shared132!=null) {
+            if(panes.left()!=null && panes.left().project.equals(sharedId132)) shared132.changed132(panes.left().file);
+            if(panes.right()!=null && panes.right().project.equals(sharedId132)) shared132.changed132(panes.right().file);
+        }
+    }
+
+    private DocumentSession sharedInput132(Key key) {
+        var document=documents.get(key);
+        if(document!=null || sourceProject132.isEmpty()) return document;
+        var local=documents.get(new Key(sourceProject132,key.file));
+        if(local==null || !local.dirty) return null;
+        // A shared draft may never become a local file write when leaving the room.
+        var copy=new DocumentSession();
+        copy.storageId=key.file;
+        copy.setInitialText(local.lastSavedText);
+        copy.document.setValue(local.currentText());
+        copy.document.setCursor(local.document.cursorLine(),local.document.cursorCol());
+        copy.recomputeDirty();
+        return copy;
+    }
+
     private static boolean validChild140(String parent,String name){try{return com.fixmer.genesis.technology.storage.ProjectPath.valid(com.fixmer.genesis.technology.storage.ProjectPath.child(parent,name));}catch(IllegalArgumentException invalid){return false;}}
-    private void sharedNew132(){if(!sharedActive132())return;String parent=filesPane.newFileParent();overlays.push(new NameDialogOverlay(tr("new_file"),name->{String path=parent.isEmpty()?name:com.fixmer.genesis.technology.storage.ProjectPath.child(parent,name);shared132.operation132("NEW",Map.of("path",path,"rev",shared132.context132().get("revision")),d->{if("OK".equals(d.get("result"))){applyShared132();open(path);}});},accent(),false,name->validChild140(parent,name)?null:tr("bad_file")).customInput().maxLength(240));}
-    private void sharedRename132(){String from=filesPane.selectedEntry;if(!sharedActive132()||!files.contains(from))return;overlays.push(new NameDialogOverlay(tr("rename"),to->shared132.operation132("RENAME",Map.of("path",from,"target",to,"rev",shared132.context132().get("revision")),d->{if("OK".equals(d.get("result"))){applyShared132();open(to);}}),accent(),false,name->com.fixmer.genesis.technology.storage.ProjectPath.valid(name)?null:tr("bad_file")).initialValue(from).customInput().maxLength(240));}
-    private void sharedDelete132(){String path=filesPane.selectedEntry;if(!sharedActive132()||!files.contains(path))return;shared132.operation132("DELETE_REVIEW",Map.of("path",path,"rev",shared132.context132().get("revision")),review->{if(!review.containsKey("ticket"))return;overlays.push(new ConfirmDialogOverlay(tr("delete"),tr("delete_notice")+"\n"+path,()->shared132.operation132("DELETE",Map.of("path",path,"ticket",review.get("ticket"),"rev",review.get("revision")),done->{if("OK".equals(done.get("result")))applyShared132();}),true,accent(),true,"mared.dialog.delete"));});}
-    private void sharedBuild132(){if(!sharedActive132())return;var mc=net.minecraft.client.Minecraft.getInstance();if(mc.screen instanceof com.fixmer.mared.gui2.shell.MaredShellScreen shell)shell.suspendForSettings();mc.setScreen(new com.fixmer.mared.technology.workspace.live122.WorkspaceBuild125(mc.screen,shared132.context132()));}
+    private boolean currentShared(com.fixmer.mared.technology.workspace.live122.WorkspaceEditorSession session) {
+        return sharedActive132() && shared132==session && session.connected132();
+    }
+
+    private void sharedNew132() {
+        if(!sharedActive132())return;
+        var session=shared132;
+        String parent=filesPane.newFileParent();
+        overlays.push(new NameDialogOverlay(tr("new_file"),name -> {
+            if(!currentShared(session))return;
+            String path=parent.isEmpty()?name:com.fixmer.genesis.technology.storage.ProjectPath.child(parent,name);
+            session.operation132("NEW",Map.of("path",path,"rev",session.context132().get("revision")),answer -> {
+                if(currentShared(session) && "OK".equals(answer.get("result"))) {
+                    applyShared132();
+                    open(path);
+                }
+            });
+        },accent(),false,name->validChild140(parent,name)?null:tr("bad_file")).customInput().maxLength(240));
+    }
+
+    private void sharedRename132() {
+        String from=filesPane.selectedEntry;
+        if(!sharedActive132() || !files.contains(from))return;
+        var session=shared132;
+        overlays.push(new NameDialogOverlay(tr("rename"),to -> {
+            if(!currentShared(session))return;
+            session.operation132("RENAME",Map.of("path",from,"target",to,"rev",session.context132().get("revision")),answer -> {
+                if(currentShared(session) && "OK".equals(answer.get("result"))) {
+                    applyShared132();
+                    open(to);
+                }
+            });
+        },accent(),false,name->com.fixmer.genesis.technology.storage.ProjectPath.valid(name)?null:tr("bad_file"))
+                .initialValue(from).customInput().maxLength(240));
+    }
+
+    private void sharedDelete132() {
+        String path=filesPane.selectedEntry;
+        if(!sharedActive132() || !files.contains(path))return;
+        var session=shared132;
+        session.operation132("DELETE_REVIEW",Map.of("path",path,"rev",session.context132().get("revision")),review -> {
+            if(!currentShared(session) || !review.containsKey("ticket"))return;
+            overlays.push(new ConfirmDialogOverlay(tr("delete"),tr("delete_notice")+"\n"+path,() -> {
+                if(!currentShared(session))return;
+                session.operation132("DELETE",Map.of("path",path,"ticket",review.get("ticket"),"rev",review.get("revision")),answer -> {
+                    if(currentShared(session) && "OK".equals(answer.get("result"))) applyShared132();
+                });
+            },true,accent(),true,"mared.dialog.delete"));
+        });
+    }
+    private void sharedBuild132(){sharedBuild132(false,false);}
+    private void sharedBuild132(boolean once,boolean apply){if(!sharedActive132())return;var mc=net.minecraft.client.Minecraft.getInstance();if(mc.screen instanceof com.fixmer.mared.gui2.shell.MaredShellScreen shell)shell.suspendForSettings();mc.setScreen(new com.fixmer.mared.technology.workspace.live122.WorkspaceBuild125(mc.screen,shared132.context132(),once,apply));}
     public ScriptProjectEditor(OverlayManager overlays,Consumer<String> logger,boolean commands){this(new SourceProjects(com.fixmer.genesis.technology.server.firstlaunch.LocalApply67.workspace(FMLPaths.CONFIGDIR.get().resolve(commands?"mared/command_projects":"mared/script_projects"))),overlays,logger);commandsMode133=commands;guide.commands133(commands);}
     private String tr(String key){String commandKey="mared.commands133."+key;return MaredLang.get(commandsMode133&&MaredLang.get(commandKey).equals(commandKey)==false?commandKey:"mared.scripts."+key);}
     private boolean contentProject145(){return project!=null&&project.language()==Language.FILES;}
@@ -275,10 +468,15 @@ public final class ScriptProjectEditor extends MaredComponent implements Disposa
     }
     public void launchMenu(int x,int y){if(contentProject145()){contentMenu145(x,y,false);return;}if(commandsMode133){runMenu(x,y);return;}
         var entries=new ArrayList<ContextMenuEntry>();
-        if(canBuildGradle())entries.add(item("launch_build",true,this::buildGradle));
-        if(canBuildGradle()&&com.fixmer.mared.technology.server.setup.AutoDeploymentService156.available())entries.add(item("apply_server156",true,this::buildAuto156));
-        if(canBuildGradle()&&!sharedActive132()&&com.fixmer.mared.technology.server.setup.AutoDeploymentService156.available())entries.add(item("apply_server_once171",true,()->buildAuto156(true)));
-        if(canBuildGradle()&&com.fixmer.mared.technology.server.setup.RemoteTestScreen152.available())entries.add(item("remote_server_only156",true,this::buildRemote152));
+        if(gradleProject||sharedActive132()){
+            entries.add(item("launch_build",canBuildGradle(),this::buildGradle));
+            entries.add(item("apply_server156",true,this::buildAuto156));
+            entries.add(item("apply_server_once171",true,()->buildAuto156(true)));
+            if(!sharedActive132()){
+                entries.add(item("local_server_only",true,this::applyDedicated116));
+                entries.add(item("remote_server_only156",true,this::buildRemote152));
+            }
+        }
         if(canRunJava())entries.add(item("launch_file",true,this::runSelectedJavaFile));
         if(canApplyNativeMod())entries.add(item("mod_build_apply",true,this::applyServerModule));
         entries.add(item("advanced156",true,()->runMenu(x,y)));overlays.push(new ContextMenuOverlay(x,y,entries).category(accent()));
@@ -410,14 +608,30 @@ public final class ScriptProjectEditor extends MaredComponent implements Disposa
     private boolean automatic156,once171;private String autoFolder156="";
     private void buildAuto156(){buildAuto156(false);}
     private void buildAuto156(boolean once){
-        if(sharedActive132()){sharedBuild132();return;}
-        if(!canBuildGradle()||!com.fixmer.mared.technology.server.setup.AutoDeploymentService156.available())return;
+        if(!canBuildGradle()){
+            remoteNotice154(tr(sharedActive132()?"remote_build_permission154":"operation_busy"));
+            return;
+        }
+        if(sharedActive132()){sharedBuild132(once,true);return;}
+        if(!com.fixmer.mared.technology.server.setup.AutoDeploymentService156.available()){
+            var mc=net.minecraft.client.Minecraft.getInstance();
+            if(mc.screen instanceof com.fixmer.mared.gui2.shell.MaredShellScreen shell)shell.suspendForSettings();
+            mc.setScreen(new com.fixmer.mared.technology.server.setup.ServerWorkspaceScreen156(mc.screen));
+            return;
+        }
         if(documents.entrySet().stream().anyMatch(entry->entry.getKey().project.equals(project.id())&&entry.getValue().dirty)){report(tr("save_before_build"));return;}
         automatic156=true;once171=once;autoFolder156=com.fixmer.mared.technology.server.setup.InPlaceServerService104.folder();remoteBuild152=project.id();prepareGradle(false);
     }
     private String remoteBuild152="",remoteReady152="";
     private void buildRemote152(){
-        if(!canBuildGradle()||sharedActive132()||!com.fixmer.mared.technology.server.setup.RemoteTestScreen152.available())return;automatic156=false;
+        if(sharedActive132())return;
+        if(!canBuildGradle()){remoteNotice154(tr("operation_busy"));return;}
+        String reason=com.fixmer.mared.technology.server.setup.RemoteTestScreen152.unavailable154();
+        if(!reason.isEmpty()){
+            remoteNotice154(MaredLang.get(reason));
+            return;
+        }
+        automatic156=false;
         if(documents.entrySet().stream().anyMatch(entry->entry.getKey().project.equals(project.id())&&entry.getValue().dirty)){report(tr("save_before_build"));return;}
         remoteBuild152=project.id();prepareGradle(false);
     }
@@ -428,13 +642,17 @@ public final class ScriptProjectEditor extends MaredComponent implements Disposa
         if(automatic156&&!autoFolder156.equals(com.fixmer.mared.technology.server.setup.InPlaceServerService104.folder())){report(tr("launch_changed"));return;}if(choices.size()==1)remoteArtifact156(id,choices.get(0),automatic156);else if(!choices.isEmpty()){if(automatic156){var entries=new ArrayList<ContextMenuEntry>();for(var artifact:choices)entries.add(ContextMenuEntry.of(artifact.path(),()->remoteArtifact156(id,artifact,true)));overlays.push(new ContextMenuOverlay(editor.getX(),editor.getY(),entries).category(accent()));}else artifactMenu(editor.getX(),editor.getY());}else report(tr("artifact_no_snapshots"));
     }
     public void buildGradle(){if(commandsMode133)return;if(sharedActive132()){sharedBuild132();return;}prepareGradle(false);}
+    public void runGradleTests() {
+        if (canBuildGradle() && !sharedActive132()) prepareGradle(false, false, "test");
+    }
     public void discoverGradleTasks(){prepareGradle(true);}
     private void prepareGradle(boolean listing){prepareGradle(listing,false);}
-    private void prepareGradle(boolean listing,boolean nativeApply){
+    private void prepareGradle(boolean listing,boolean nativeApply){prepareGradle(listing,nativeApply,gradleTask);}
+    private void prepareGradle(boolean listing,boolean nativeApply,String requestedTask){
         if(!canBuildGradle()){if(nativeApply)abortBuildPreparation(com.fixmer.genesis.technology.scripts.GradleBuildRunner.Status.INPUT_ERROR,tr("operation_busy"));return;}String id=project.id();var baseline=new HashMap<String,String>();
         for(var e:documents.entrySet())if(e.getKey().project.equals(id)&&e.getValue().dirty){if(nativeApply)abortBuildPreparation(com.fixmer.genesis.technology.scripts.GradleBuildRunner.Status.INPUT_ERROR,tr("save_before_build"));report(tr("save_before_build"));return;}
         for(var e:documents.entrySet())if(e.getKey().project.equals(id))baseline.put(e.getKey().file,e.getValue().lastSavedText);
-        String task=listing?"tasks --all":nativeApply?"build":gradleTask;if(listing)taskCatalogs.remove(id);else invalidateBuild(id);listingTasks=listing;activeBuildTask=task;buildProject=id;buildPreparing=true;buildPreparationCancelled=false;
+        String task=listing?"tasks --all":nativeApply?"build":requestedTask;if(listing)taskCatalogs.remove(id);else invalidateBuild(id);listingTasks=listing;activeBuildTask=task;buildProject=id;buildPreparing=true;buildPreparationCancelled=false;
             submit(()->{synchronized(storage){storage.validateDependencies(id);for(var e:baseline.entrySet())if(!storage.read(id,e.getKey()).equals(e.getValue()))throw new java.io.IOException("File changed outside Scripts: "+e.getKey());return new PreparedBuild(storage.workingDirectory(id),storage.buildTools(id),storage.buildOptions(id));}},result->{
             if(buildPreparationCancelled||disposed){abortBuildPreparation(com.fixmer.genesis.technology.scripts.GradleBuildRunner.Status.CANCELLED,tr("build_result.CANCELLED"));message=tr("build_result.CANCELLED");return;}
             for(var e:documents.entrySet())if(e.getKey().project.equals(id)&&e.getValue().dirty){taskPreparationFailed(tr("save_before_build"));report(tr("save_before_build"));return;}
@@ -475,7 +693,12 @@ public final class ScriptProjectEditor extends MaredComponent implements Disposa
         for(var artifact:inventory.artifacts()){
             String label=tr("artifact_kind."+artifact.kind())+" · "+artifact.path()+" · "+artifact.size()+" B";
             entries.add(new ContextMenuEntry(label,()->deliverArtifact(report.project(),artifact),!readOnly&&pending==null&&!javaRunning(),false));
-            if(artifact.kind().equals("mod")||artifact.kind().equals("mod_embedded"))entries.add(item("mod_apply_selected",NativeWorldTarget.capture()!=null&&!readOnly&&pending==null&&!javaRunning(),()->stageNativeArtifact(report.project(),artifact)));
+            if(artifact.kind().equals("mod")||artifact.kind().equals("mod_embedded")){
+                entries.add(new ContextMenuEntry(MaredLang.get("mared.world.preview.action"),
+                        () -> promptWorldPreview(report.project(), artifact),
+                        !readOnly && pending == null && !javaRunning(), false));
+                entries.add(item("mod_apply_selected",NativeWorldTarget.capture()!=null&&!readOnly&&pending==null&&!javaRunning(),()->stageNativeArtifact(report.project(),artifact)));
+            }
             if(artifact.kind().equals("mod")||artifact.kind().equals("mod_embedded"))entries.add(item("server_apply66",!readOnly&&pending==null&&!javaRunning(),()->serverArtifact66(report.project(),artifact)));
             if(artifact.kind().equals("mod")||artifact.kind().equals("mod_embedded"))entries.add(item("server_publish84",!readOnly&&pending==null&&!javaRunning(),()->publishArtifact84(report.project(),artifact)));
             if(artifact.kind().equals("mod")||artifact.kind().equals("mod_embedded"))entries.add(item("remote_test152",com.fixmer.mared.technology.server.setup.RemoteTestScreen152.available()&&!readOnly&&pending==null&&!javaRunning(),()->remoteArtifact152(report.project(),artifact)));
@@ -483,6 +706,49 @@ public final class ScriptProjectEditor extends MaredComponent implements Disposa
         if(inventory.limited())entries.add(ContextMenuEntry.disabled(tr("artifact_limited")));
         overlays.push(new ContextMenuOverlay(x,y,entries).category(accent()));
     }
+    private void promptWorldPreview(String projectId, com.fixmer.genesis.technology.scripts.BuildArtifacts.Artifact artifact) {
+        if (!WorldPreviewLauncher.available()) {
+            report(MaredLang.get("mared.world.preview.install_required"));
+            return;
+        }
+        overlays.push(new NameDialogOverlay(MaredLang.get("mared.world.preview.action"), value -> {
+            BuildReport latest = buildReports.get(projectId);
+            if (disposed || readOnly || pending != null || javaRunning() || latest == null
+                    || latest.result().status() != com.fixmer.genesis.technology.scripts.GradleBuildRunner.Status.SUCCESS
+                    || !latest.result().inventory().artifacts().contains(artifact)) {
+                report(tr("artifact_result_changed"));
+                return;
+            }
+            var target = WorldPreviewLauncher.Target.parse(value);
+            startWorldPreview(projectId, artifact, target);
+        }, accent(), false, value -> {
+            try {
+                WorldPreviewLauncher.Target.parse(value);
+                return null;
+            } catch (IllegalArgumentException invalid) {
+                return MaredLang.get("mared.world.preview.seed_invalid");
+            }
+        }).customInput().maxLength(264).inputLabel("mared.world.preview.seed")
+                .initialValue(Long.toString(java.util.concurrent.ThreadLocalRandom.current().nextLong()))
+                .acceptLabel("mared.world.preview.launch"));
+    }
+
+    private void startWorldPreview(String projectId, com.fixmer.genesis.technology.scripts.BuildArtifacts.Artifact artifact,
+                                   WorldPreviewLauncher.Target target) {
+        if (disposed || readOnly || pending != null || javaRunning()) return;
+        delivering = true;
+        deliveryProject = projectId;
+        importCancellation.set(false);
+        submit(() -> WorldPreviewLauncher.start(storage, projectId, artifact, target, importCancellation::get),
+                value -> {
+                    delivering = false;
+                    var job = (WorldPreviewLauncher.Job) value;
+                    message = MaredLang.format("mared.world.preview.starting", job.log().toString());
+                    appendLog(message);
+                    MaredScreenManager.openWorldPreview(job);
+                });
+    }
+
     public void deliverArtifact(String projectId,com.fixmer.genesis.technology.scripts.BuildArtifacts.Artifact artifact){
         if(readOnly||disposed||pending!=null||javaRunning())return;BuildReport report=buildReports.get(projectId);
         if(report==null||report.result().status()!=com.fixmer.genesis.technology.scripts.GradleBuildRunner.Status.SUCCESS||!report.result().inventory().artifacts().contains(artifact)){report(tr("artifact_result_changed"));return;}
@@ -492,10 +758,11 @@ public final class ScriptProjectEditor extends MaredComponent implements Disposa
     private void remoteArtifact152(String projectId,com.fixmer.genesis.technology.scripts.BuildArtifacts.Artifact artifact){remoteArtifact156(projectId,artifact,false);}
     private void remoteArtifact156(String projectId,com.fixmer.genesis.technology.scripts.BuildArtifacts.Artifact artifact,boolean auto){
         if(!auto&&!com.fixmer.mared.technology.server.setup.RemoteTestScreen152.available()||readOnly||disposed||pending!=null||javaRunning())return;
+        if(auto&&!autoFolder156.equals(com.fixmer.mared.technology.server.setup.InPlaceServerService104.folder())){report(tr("launch_changed"));return;}
         BuildReport build=buildReports.get(projectId);if(build==null||build.result().status()!=com.fixmer.genesis.technology.scripts.GradleBuildRunner.Status.SUCCESS||!build.result().inventory().artifacts().contains(artifact)){report(tr("artifact_result_changed"));return;}
         if(documents.entrySet().stream().anyMatch(entry->entry.getKey().project.equals(projectId)&&entry.getValue().dirty)){report(tr("publish_save84"));return;}
         delivering=true;deliveryProject=projectId;importCancellation.set(false);boolean once=auto&&once171;String targetFolder156=com.fixmer.mared.technology.server.setup.InPlaceServerService104.folder();
-        submit(()->com.fixmer.genesis.technology.scripts.BuildSnapshot84.create(storage.workingDirectory(projectId),projectId,build.task(),build.result(),artifact,storage.root().resolve(".artifacts"),importCancellation::get),value->{delivering=false;if(auto&&!targetFolder156.equals(com.fixmer.mared.technology.server.setup.InPlaceServerService104.folder())){report(tr("launch_changed"));return;}var mc=net.minecraft.client.Minecraft.getInstance();var parent=mc.screen;if(parent instanceof com.fixmer.mared.gui2.shell.MaredShellScreen shell)shell.suspendForSettings();if(auto)mc.setScreen(new com.fixmer.mared.technology.server.setup.AutoDeploymentScreen156(parent,(com.fixmer.genesis.technology.scripts.BuildSnapshot84.Snapshot)value,once));else mc.setScreen(new com.fixmer.mared.technology.server.setup.RemoteTestScreen152(parent,(com.fixmer.genesis.technology.scripts.BuildSnapshot84.Snapshot)value));});
+        submit(()->com.fixmer.genesis.technology.scripts.BuildSnapshot84.create(storage.workingDirectory(projectId),projectId,build.task(),build.result(),artifact,storage.root().resolve(".artifacts"),importCancellation::get),value->{delivering=false;if(auto&&!targetFolder156.equals(com.fixmer.mared.technology.server.setup.InPlaceServerService104.folder())){report(tr("launch_changed"));return;}var mc=net.minecraft.client.Minecraft.getInstance();var parent=mc.screen;if(parent instanceof com.fixmer.mared.gui2.shell.MaredShellScreen shell)shell.suspendForSettings();if(auto)mc.setScreen(com.fixmer.mared.technology.server.setup.AutoDeploymentScreen156.applying(parent,(com.fixmer.genesis.technology.scripts.BuildSnapshot84.Snapshot)value,once));else mc.setScreen(new com.fixmer.mared.technology.server.setup.RemoteTestScreen152(parent,(com.fixmer.genesis.technology.scripts.BuildSnapshot84.Snapshot)value));});
     }
     private void publishArtifact84(String projectId,com.fixmer.genesis.technology.scripts.BuildArtifacts.Artifact artifact){
         if(readOnly||disposed||pending!=null||javaRunning())return;BuildReport build=buildReports.get(projectId);
@@ -503,7 +770,7 @@ public final class ScriptProjectEditor extends MaredComponent implements Disposa
         if(documents.entrySet().stream().anyMatch(e->e.getKey().project.equals(projectId)&&e.getValue().dirty)){report(tr("publish_save84"));return;}
         delivering=true;deliveryProject=projectId;importCancellation.set(false);
         submit(()->com.fixmer.genesis.technology.scripts.BuildSnapshot84.create(storage.workingDirectory(projectId),projectId,build.task(),build.result(),artifact,storage.root().resolve(".artifacts"),importCancellation::get),value->{delivering=false;
-            net.minecraft.client.Minecraft mc=net.minecraft.client.Minecraft.getInstance();mc.setScreen(new com.fixmer.mared.technology.server.setup.AutoDeploymentScreen156(mc.screen,(com.fixmer.genesis.technology.scripts.BuildSnapshot84.Snapshot)value));
+            net.minecraft.client.Minecraft mc=net.minecraft.client.Minecraft.getInstance();MaredScreenManager.open(new com.fixmer.mared.technology.server.setup.AutoDeploymentScreen156(mc.screen,(com.fixmer.genesis.technology.scripts.BuildSnapshot84.Snapshot)value));
         });
     }
     private void serverArtifact66(String projectId,com.fixmer.genesis.technology.scripts.BuildArtifacts.Artifact artifact){serverArtifact66(projectId,artifact,com.fixmer.mared.technology.server.setup.InPlaceServerService104.folder());}
@@ -513,7 +780,7 @@ public final class ScriptProjectEditor extends MaredComponent implements Disposa
         if(documents.entrySet().stream().anyMatch(e->e.getKey().project.equals(projectId)&&e.getValue().dirty)){report(tr("publish_save84"));return;}
         delivering=true;deliveryProject=projectId;importCancellation.set(false);
         submit(()->com.fixmer.genesis.technology.scripts.BuildSnapshot84.create(storage.workingDirectory(projectId),projectId,build.task(),build.result(),artifact,storage.root().resolve(".artifacts"),importCancellation::get),value->{delivering=false;
-            net.minecraft.client.Minecraft mc=net.minecraft.client.Minecraft.getInstance();mc.setScreen(new com.fixmer.mared.technology.server.setup.ServerUpdateScreen115(mc.screen,(com.fixmer.genesis.technology.scripts.BuildSnapshot84.Snapshot)value,folder));
+            net.minecraft.client.Minecraft mc=net.minecraft.client.Minecraft.getInstance();MaredScreenManager.open(new com.fixmer.mared.technology.server.setup.ServerUpdateScreen115(mc.screen,(com.fixmer.genesis.technology.scripts.BuildSnapshot84.Snapshot)value,folder));
         });
     }
     private BuildReport navigatedBuild;
@@ -601,9 +868,10 @@ public final class ScriptProjectEditor extends MaredComponent implements Disposa
         submit(()->{storage.setWatchApplyEnabled(id,false);return true;},value->{message=tr("dedicated116.note");});
         if(BackgroundAutoApply.selected(storage.root(),id))BackgroundAutoApply.select(storage,id,false).whenComplete((ok,error)->net.minecraft.client.Minecraft.getInstance().execute(()->{if(!disposed&&(error!=null||!Boolean.TRUE.equals(ok)))report(tr("background.control_failed"));}));
     }
-    public boolean canApplyDedicated116(){if(commandsMode133)return false;return importedGradle&&canBuildGradle()&&!BackgroundAutoApply.selected(storage.root(),project.id());}
+    public boolean canApplyDedicated116(){return project!=null&&!sharedActive132()&&canBuildGradle()&&!BackgroundAutoApply.selected(storage.root(),project.id());}
     public void applyDedicated116(){
-        if(!canApplyDedicated116())return;dedicatedFolder116=com.fixmer.mared.technology.server.setup.InPlaceServerService104.folder();nativeTarget=null;nativeApplyQueued=project.id();appendLog("[Genesis integration116] target=DEDICATED; project="+project.id());saveAll();nativeUiLocked=true;setReadOnly(true);message=tr("mod_saving_building");
+        if(!canApplyDedicated116()){remoteNotice154(tr("operation_busy"));return;}
+        dedicatedFolder116=com.fixmer.mared.technology.server.setup.InPlaceServerService104.folder();nativeTarget=null;nativeApplyQueued=project.id();appendLog("[Genesis integration116] target=DEDICATED; project="+project.id());saveAll();nativeUiLocked=true;setReadOnly(true);message=tr("mod_saving_building");
     }
     private final com.fixmer.genesis.technology.scripts.ProjectChangeWatcher sourceWatcher=new com.fixmer.genesis.technology.scripts.ProjectChangeWatcher();
     private boolean watchApply;
@@ -782,29 +1050,103 @@ public final class ScriptProjectEditor extends MaredComponent implements Disposa
             restartCheckpointInFlight = false; unlockDevelopmentEditing(); report(error.toString());
         }
     }
-    public void tick(){
-        if(disposed)return;tickShared132();if(commandsMode133)commandRuns133.update(logsPane.panel);
-        applies.poll(result->{message=tr(result.success()?"server_success":"server_failed")+" · "+result.project();lastRunOutput=message+"\n"+result.detail();appendLog(message,result.success()?com.fixmer.mared.services.logging.LogSettings.Level.INFO:com.fixmer.mared.services.logging.LogSettings.Level.ERROR,"server");appendLog(result.detail(),result.success()?com.fixmer.mared.services.logging.LogSettings.Level.INFO:com.fixmer.mared.services.logging.LogSettings.Level.ERROR,"server");if(result.success()&&result.operation()==ServerProjectApplies.Operation.APPLY){autoRestartWaiting=true;setReadOnly(true);appendLog("Dev mode: checkpointing editor before automatic client restart");}});
-        String serverLog=ServerProjectApplies.drain();if(!serverLog.isEmpty())for(String line:serverLog.split("\\R"))appendLog(line,com.fixmer.mared.services.logging.LogSettings.Level.INFO,"server");
-        String live=builds.drainOutput();if(!live.isEmpty()){buildLine.append(live);int newline;
-            while((newline=buildLine.indexOf("\n"))>=0){appendLog(buildLine.substring(0,Math.min(newline,2048)).replace("\r",""));buildLine.delete(0,newline+1);}
-            if(buildLine.length()>2048){appendLog(buildLine.substring(0,2048));buildLine.setLength(0);}
-        }
-        builds.poll(result->{
-            if(buildProject.equals(remoteBuild152)){remoteBuild152="";if(result.status()==com.fixmer.genesis.technology.scripts.GradleBuildRunner.Status.SUCCESS)remoteReady152=buildProject;}
-            boolean wasListing=listingTasks;
-            if(listingTasks){taskCatalogs.remove(buildProject);rememberTaskReport(buildProject,result.status()+" · "+result.exitCode()+"\n"+result.output());
-                if(result.status()==com.fixmer.genesis.technology.scripts.GradleBuildRunner.Status.SUCCESS)taskCatalogs.put(buildProject,com.fixmer.genesis.technology.scripts.GradleTasks.parse(result.output(),result.truncated()));
-                listingTasks=false;
-            }else rememberBuild(new BuildReport(buildProject,activeBuildTask,activeBuildDirectory,result));
-            message=(wasListing?tr("tasks_report")+" · ":"")+tr("build_result."+result.status().name())+" · "+result.exitCode();lastRunOutput=message+"\n"+result.output();
-            if(buildLine.length()>0){appendLog(buildLine.toString());buildLine.setLength(0);}appendLog(message,result.status()==com.fixmer.genesis.technology.scripts.GradleBuildRunner.Status.SUCCESS?com.fixmer.mared.services.logging.LogSettings.Level.INFO:com.fixmer.mared.services.logging.LogSettings.Level.ERROR,"gradle");
-            if(nativeBuild){nativeBuild=false;nativeBuildReady(buildProject,result);}
-            for(var artifact:result.artifacts()){String line=tr("artifact")+": "+artifact;appendLog(line);lastRunOutput+="\n"+line;}
+    private void pollServerApply() {
+        applies.poll(result->{
+            message=tr(result.success()?"server_success":"server_failed")+" · "+result.project();
+            lastRunOutput=message+"\n"+result.detail();
+            var level=result.success()?com.fixmer.mared.services.logging.LogSettings.Level.INFO:com.fixmer.mared.services.logging.LogSettings.Level.ERROR;
+            appendLog(message,level,"server");
+            appendLog(result.detail(),level,"server");
+            if (result.success() && result.operation()==ServerProjectApplies.Operation.APPLY) {
+                autoRestartWaiting=true;
+                setReadOnly(true);
+                appendLog("Dev mode: checkpointing editor before automatic client restart");
+            }
         });
-        runs.poll(result->{message=tr("result."+result.status().name())+" · "+result.phase()+" · "+result.exitCode();
-            lastRunOutput=message+"\n"+result.output();appendLog(message,result.status()==com.fixmer.genesis.technology.scripts.JavaSourceRunner.Status.SUCCESS?com.fixmer.mared.services.logging.LogSettings.Level.INFO:com.fixmer.mared.services.logging.LogSettings.Level.ERROR,"java");
-            if(!result.output().isEmpty()){int shown=0;for(String line:result.output().split("\\R",-1))if(!line.isEmpty()){if(shown++>=254){appendLog(tr("logs_truncated"));break;}appendLog(line,result.status()==com.fixmer.genesis.technology.scripts.JavaSourceRunner.Status.SUCCESS?com.fixmer.mared.services.logging.LogSettings.Level.INFO:com.fixmer.mared.services.logging.LogSettings.Level.ERROR,"java");}}});
+        String output=ServerProjectApplies.drain();
+        if (!output.isEmpty()) {
+            for (String line:output.split("\\R")) appendLog(line,com.fixmer.mared.services.logging.LogSettings.Level.INFO,"server");
+        }
+    }
+
+    private void drainBuildLog() {
+        String live=builds.drainOutput();
+        if (live.isEmpty()) return;
+        buildLine.append(live);
+        int start=0;
+        for (int end=buildLine.indexOf("\n");end>=0;end=buildLine.indexOf("\n",start)) {
+            appendLog(buildLine.substring(start,Math.min(end,start+2048)).replace("\r",""));
+            start=end+1;
+        }
+        if (start>0) buildLine.delete(0,start);
+        if (buildLine.length()>2048) {
+            appendLog(buildLine.substring(0,2048));
+            buildLine.setLength(0);
+        }
+    }
+
+    private void finishBuild(com.fixmer.genesis.technology.scripts.GradleBuildRunner.Result result) {
+        boolean success=result.status()==com.fixmer.genesis.technology.scripts.GradleBuildRunner.Status.SUCCESS;
+        if (buildProject.equals(remoteBuild152)) {
+            remoteBuild152="";
+            if (success) remoteReady152=buildProject;
+        }
+        boolean wasListing=listingTasks;
+        if (wasListing) {
+            taskCatalogs.remove(buildProject);
+            rememberTaskReport(buildProject,result.status()+" · "+result.exitCode()+"\n"+result.output());
+            if (success) taskCatalogs.put(buildProject,com.fixmer.genesis.technology.scripts.GradleTasks.parse(result.output(),result.truncated()));
+            listingTasks=false;
+        } else {
+            rememberBuild(new BuildReport(buildProject,activeBuildTask,activeBuildDirectory,result));
+        }
+
+        message=(wasListing?tr("tasks_report")+" · ":"")+tr("build_result."+result.status().name())+" · "+result.exitCode();
+        lastRunOutput=message+"\n"+result.output();
+        if (buildLine.length()>0) {
+            appendLog(buildLine.toString());
+            buildLine.setLength(0);
+        }
+        appendLog(message,success?com.fixmer.mared.services.logging.LogSettings.Level.INFO:com.fixmer.mared.services.logging.LogSettings.Level.ERROR,"gradle");
+        if (nativeBuild) {
+            nativeBuild=false;
+            nativeBuildReady(buildProject,result);
+        }
+        var output=new StringBuilder(lastRunOutput);
+        for (var artifact:result.artifacts()) {
+            String line=tr("artifact")+": "+artifact;
+            appendLog(line);
+            output.append('\n').append(line);
+        }
+        lastRunOutput=output.toString();
+    }
+
+    private void finishJavaRun(com.fixmer.genesis.technology.scripts.JavaSourceRunner.Result result) {
+        message=tr("result."+result.status().name())+" · "+result.phase()+" · "+result.exitCode();
+        lastRunOutput=message+"\n"+result.output();
+        var level=result.status()==com.fixmer.genesis.technology.scripts.JavaSourceRunner.Status.SUCCESS
+            ?com.fixmer.mared.services.logging.LogSettings.Level.INFO:com.fixmer.mared.services.logging.LogSettings.Level.ERROR;
+        appendLog(message,level,"java");
+        if (result.output().isEmpty()) return;
+        int shown=0;
+        for (String line:result.output().split("\\R",-1)) {
+            if (line.isEmpty()) continue;
+            if (shown++>=254) {
+                appendLog(tr("logs_truncated"));
+                break;
+            }
+            appendLog(line,level,"java");
+        }
+    }
+
+    public void tick(){
+        if (disposed) return;
+        tickShared132();
+        if (commandsMode133) commandRuns133.update(logsPane.panel);
+        pollServerApply();
+        drainBuildLog();
+        builds.poll(this::finishBuild);
+        runs.poll(this::finishJavaRun);
         if(pending!=null&&pending.isDone()){
             var task=pending;var callback=completed;pending=null;completed=null;
             try{callback.accept(task.get());}catch(InterruptedException e){Thread.currentThread().interrupt();report(e.toString());}
@@ -888,7 +1230,7 @@ public final class ScriptProjectEditor extends MaredComponent implements Disposa
         for(var saved:startup.state.documents())if(saved.selected()){Key key=new Key(saved.project(),saved.file());if(documents.containsKey(key))selectedDocuments.put(saved.project(),key);}
         if(startup.selected!=null){applyProjectFiles(startup.selected);var saved=startup.state.views().stream().filter(v->v.project().equals(project.id())).findFirst().orElse(null);
             if(saved!=null){filesPane.selectedEntry=filesPane.tree.containsFile(saved.entry())||filesPane.tree.directories().contains(saved.entry())?saved.entry():"";filesPane.view.selectedFolder=filesPane.tree.directories().contains(saved.folder())?saved.folder():"";filesPane.view.expanded.clear();for(String folder:saved.expanded())if(filesPane.tree.directories().contains(folder))filesPane.view.expanded.add(folder);filesPane.scroll=saved.scroll();filesPane.rebuild();}
-        }
+        }else filesPane.rebuild();
         message=startup.state.project().isEmpty()?tr("choose"):tr("workspace_restored")+" · "+documents.size();
         if(recovered>0)message+=" · "+tr("recovered")+": "+recovered;if(conflicts>0)message+=" · "+tr("conflict")+": "+conflicts;
         for(String warning:startup.catalog.errors())appendLog(warning);for(String warning:startup.warnings)appendLog(warning);
@@ -921,11 +1263,9 @@ public final class ScriptProjectEditor extends MaredComponent implements Disposa
         if(changedProject&&active!=null&&f.tree.containsFile(active.file))filesPane.selectedEntry=active.file;
     }
     private void choose(Project p){if(shared132!=null&&p.id().equals(sharedId132)){applyShared132();return;}if(pending!=null)return;submit(()->projectFiles(p),result->{applyProjectFiles((ProjectFiles)result);message=tr("choose_file");});}
-    private void configureSyntax(Key key,DocumentSession doc){if(key.file.endsWith(".mr")||key.file.endsWith(".mcfunction")||commandsMode133&&key.file.endsWith(".txt")){doc.view.setSpanResolver(com.fixmer.mared.gui2.framework.components.editor.MaredScriptSpanResolver.INSTANCE);return;}
-        var language=com.fixmer.genesis.technology.editor.CodeSyntaxLexer.languageFor(key.file);
+    private void configureSyntax(Key key,DocumentSession doc){
         boolean light=com.fixmer.mared.gui2.framework.theme.MaredThemeRegistry.active().light;
-        if(doc.view.spanResolver() instanceof com.fixmer.mared.gui2.framework.components.editor.CodeSyntaxSpanResolver syntax&&syntax.language()==language)syntax.theme(light,text());
-        else doc.view.setSpanResolver(new com.fixmer.mared.gui2.framework.components.editor.CodeSyntaxSpanResolver(language,light,text()));
+        doc.view.setSpanResolver(SpanResolver.forFile(key.file,commandsMode133,light,text(),doc.view.spanResolver()));
     }
     private void activate(Key key){
         if(sharedActive132()&&key.project.equals(sharedId132)&&!shared132.registered132(key.file)){open(key.file);return;}
@@ -963,11 +1303,11 @@ public final class ScriptProjectEditor extends MaredComponent implements Disposa
         active=panes.active();editor=panes.rightFocused()?rightEditor:leftEditor;
         attachPane(leftEditor,panes.left());attachPane(rightEditor,panes.right());
         leftEditor.setFocused(isFocused()&&editor==leftEditor);rightEditor.setFocused(isFocused()&&splitVisible&&editor==rightEditor);
-        int width=Math.max(1,bounds.width()-4),height=Math.max(1,bounds.height()-36);
+        int width=Math.max(1,bounds.width()-4),height=Math.max(1,bounds.height()-EDITOR_TOP-2);
         int left=splitVisible?com.fixmer.genesis.technology.editor.EditorSplitState.divider(width,com.fixmer.mared.MaredSettings.getLayoutSplitRatio()):width;
         dividerX=bounds.x()+2+left;
-        leftEditor.setX(bounds.x()+2);leftEditor.setY(bounds.y()+34);leftEditor.setWidth(left);leftEditor.setHeight(height);
-        rightEditor.setX(dividerX+5);rightEditor.setY(bounds.y()+34);rightEditor.setWidth(Math.max(1,width-left-5));rightEditor.setHeight(height);
+        leftEditor.setX(bounds.x()+2);leftEditor.setY(bounds.y()+EDITOR_TOP);leftEditor.setWidth(left);leftEditor.setHeight(height);
+        rightEditor.setX(dividerX+5);rightEditor.setY(bounds.y()+EDITOR_TOP);rightEditor.setWidth(Math.max(1,width-left-5));rightEditor.setHeight(height);
     }
     private void focusPane(boolean right){
         panes.focus(right);active=panes.active();editor=panes.rightFocused()?rightEditor:leftEditor;
@@ -1008,7 +1348,20 @@ public final class ScriptProjectEditor extends MaredComponent implements Disposa
         fileOpened147.run();
         if(project==null||pending!=null)return;Project p=project;Key key=new Key(p.id(),path);
         if(documents.containsKey(key)&&!sharedActive132()){activate(key);afterOpen.run();return;}
-        if(sharedActive132()){var session=shared132;session.open132(path,documents.get(key),doc->{if(disposed||shared132!=session)return;doc.storageId=path;documents.put(key,doc);if(project!=null&&project.id().equals(key.project))activate(key);message=session.status132();afterOpen.run();});return;}
+        if(sharedActive132()) {
+            var session=shared132;
+            long selection=++sharedOpen;
+            session.open132(path,sharedInput132(key),doc -> {
+                if(disposed || shared132!=session || !session.files132().contains(path)) return;
+                doc.storageId=path;
+                documents.put(key,doc);
+                if(selection!=sharedOpen || project==null || !project.id().equals(key.project)) return;
+                activate(key);
+                message=session.status132();
+                afterOpen.run();
+            });
+            return;
+        }
         if(documents.size()>=16){report(tr("open_limit"));afterOpen.run();return;}
         submit(()->loadDocument(p,path),result->{Loaded loaded=(Loaded)result;String notice=installDocument(key,loaded);activate(key);message=notice;afterOpen.run();});
     }
@@ -1143,7 +1496,8 @@ public final class ScriptProjectEditor extends MaredComponent implements Disposa
     }
     public void chooseProjectMenu(){
         if(pending!=null||disposed)return;var entries=new ArrayList<ContextMenuEntry>();
-        for(Project p:projects)entries.add(ContextMenuEntry.of(p.id(),()->choose(p)));
+        for(Project p:projects) entries.add(ContextMenuEntry.of(shared132!=null&&p.id().equals(sharedId132)
+                ?shared132.context132().getOrDefault("title",p.id()):p.id(),()->choose(p)));
         if(entries.isEmpty())entries.add(ContextMenuEntry.disabled(tr("start.no_projects")));
         entries.add(ContextMenuEntry.divider());entries.add(ContextMenuEntry.of(tr("refresh"),this::refresh));
         overlays.push(new ContextMenuOverlay(bounds.x()+8,bounds.y()+38,entries).category(accent()));
@@ -1155,27 +1509,44 @@ public final class ScriptProjectEditor extends MaredComponent implements Disposa
         overlays.push(new ContextMenuOverlay(bounds.x()+8,bounds.y()+38,entries).category(accent()));
     }
     private void renderStart(MaredRenderContext ctx){
-        var g=ctx.graphics();var f=ctx.font();int x=bounds.x()+12,w=Math.max(1,Math.min(400,bounds.width()-24));
-        int top=bounds.y()+40,y=top-startScroll;var hits=new ArrayList<StartHit>();
-        g.enableScissor(bounds.x(),top,bounds.right(),bounds.bottom());
-        try{
-            g.drawString(f,f.plainSubstrByWidth(tr(project==null?"start.title":"start.project_title")+(project==null?"":" · "+project.id()),w),x,y,text(),false);y+=18;
-            for(var line:f.split(net.minecraft.network.chat.Component.literal(tr(readOnly?"start.read_only":project==null?"start.intro":"start.project_intro")),w)){g.drawString(f,line,x,y,dim(),false);y+=12;}y+=10;
-            if(!readOnly){
-                if(project==null){y=startButton(ctx,hits,x,y,w,"new_project",pending==null,this::newProject);if(!commandsMode133&&!contentDirection145()){y=startButton(ctx,hits,x,y,w,"new_neoforge",canConfigureBuildTools(),this::newNeoForgeProject);y=startButton(ctx,hits,x,y,w,"import_minecraft",canImportGradle(),this::importMinecraftMod);}y=startButton(ctx,hits,x,y,w,"import_folder",canImportGradle(),this::browseImportFolder);}
-                else{y=startButton(ctx,hits,x,y,w,"new_java_type",canManageFiles(),()->newJavaTypeMenu(bounds.x()+12,bounds.y()+42));y=startButton(ctx,hits,x,y,w,"new_file",canManageFiles(),this::newFile);y=startButton(ctx,hits,x,y,w,"new_folder",canManageFiles()&&!sharedActive132(),this::newFolder);if(importedGradle)y=startButton(ctx,hits,x,y,w,"minecraft_project_info",pending==null,this::showMinecraftProjectInfo);}
-            }
-            if(project!=null)y=startButton(ctx,hits,x,y,w,"start.open_file",canBrowseFiles(),this::openFileMenu);
-            y=startButton(ctx,hits,x,y,w,"choose_project",pending==null&&!disposed,this::chooseProjectMenu);
-            y+=8;for(var line:f.split(net.minecraft.network.chat.Component.literal(tr(project==null?"start.import_note":"start.folder_note")),w)){g.drawString(f,line,x,y,dim(),false);y+=12;}
-        }finally{g.disableScissor();}
-        startHits=List.copyOf(hits);startMaxScroll=Math.max(0,y+startScroll+8-bounds.bottom());startScroll=Math.max(0,Math.min(startScroll,startMaxScroll));
+        var g=ctx.graphics();var f=ctx.font();
+        int x=bounds.x()+12,w=Math.max(1,Math.min(360,bounds.width()-24));
+        int top=bounds.y()+EDITOR_TOP,y=top+9-startScroll;
+        var hits=new ArrayList<StartHit>();
+        if(top<bounds.bottom()){
+            g.enableScissor(bounds.x(),top,bounds.right(),bounds.bottom());
+            try{
+                g.drawString(f,f.plainSubstrByWidth(tr(project==null?"start.title":"start.project_title"),w),x,y,text(),false);y+=18;
+                String hint=tr(readOnly?"start.read_only":project==null?"start.intro":"start.project_intro");
+                for(var line:f.split(net.minecraft.network.chat.Component.literal(hint),w)){
+                    g.drawString(f,line,x,y,dim(),false);y+=12;
+                }
+                y+=10;
+                if(project==null){
+                    y=startButton(ctx,hits,x,y,w,"choose_project",workspaceLoaded&&pending==null&&!disposed,true,this::chooseProjectMenu);
+                    if(!readOnly)y=startButton(ctx,hits,x,y,w,"new_project",workspaceLoaded&&pending==null,false,this::newProject);
+                }else{
+                    y=startButton(ctx,hits,x,y,w,"start.open_file",canBrowseFiles(),true,this::searchFiles);
+                    if(!readOnly&&canManageFiles())y=startButton(ctx,hits,x,y,w,"new_file",true,false,this::newFile);
+                }
+            }finally{g.disableScissor();}
+        }
+        startHits=List.copyOf(hits);
+        startMaxScroll=Math.max(0,y+startScroll+8-bounds.bottom());
+        startScroll=Math.clamp(startScroll,0,startMaxScroll);
     }
-    private int startButton(MaredRenderContext ctx,List<StartHit> hits,int x,int y,int w,String key,boolean enabled,Runnable action){
-        var g=ctx.graphics();boolean hovered=ctx.mouseX()>=x&&ctx.mouseX()<x+w&&ctx.mouseY()>=y&&ctx.mouseY()<y+22;
-        g.fill(x,y,x+w,y+22,enabled&&hovered?raised():panel());g.fill(x,y,x+1,y+22,enabled?accent():edge());
-        g.drawString(ctx.font(),ctx.font().plainSubstrByWidth(tr(key),Math.max(0,w-16)),x+8,y+7,enabled?text():dim(),false);
-        if(enabled&&y>=bounds.y()+40&&y+22<=bounds.bottom())hits.add(new StartHit(new MaredBounds(x,y,w,22),action));return y+26;
+    private int startButton(MaredRenderContext ctx,List<StartHit> hits,int x,int y,int w,String key,
+                            boolean enabled,boolean primary,Runnable action){
+        var area=new Rect(x,y,w,22);
+        int visibleTop=Math.max(area.y(),bounds.y()+EDITOR_TOP);
+        int visibleBottom=Math.min(area.bottom(),bounds.bottom());
+        if(visibleBottom>visibleTop){
+            var hit=new MaredBounds(x,visibleTop,w,visibleBottom-visibleTop);
+            WorkbenchPaint.control(ctx.graphics(),ctx.font(),area,tr(key),primary?Role.PRIMARY:Role.NORMAL,
+                    enabled,hit.contains(ctx.mouseX(),ctx.mouseY()),false);
+            if(enabled)hits.add(new StartHit(hit,action));
+        }
+        return y+27;
     }
     private ContextMenuEntry item(String key,boolean enabled,Runnable action){return enabled?ContextMenuEntry.of(tr(key),action):ContextMenuEntry.disabled(tr(key));}
     public void projectMenu(int x,int y){if(contentDirection145()||contentProject145()){contentMenu145(x,y,true);return;}if(commandsMode133){overlays.push(new ContextMenuOverlay(x,y,List.of(item("new_project",workspaceLoaded,this::newProject),item("open_project",true,this::chooseProjectMenu),item("import_folder",canImportGradle(),this::browseImportFolder),item("refresh",true,this::refresh),item("copy_project_path",project!=null,this::copyProjectPath))).category(accent()));return;}
@@ -1279,13 +1650,17 @@ public final class ScriptProjectEditor extends MaredComponent implements Disposa
             item("search_project_text",browse,this::searchProjectText),item("search_goto_line",active!=null&&pending==null,this::goToLine),
             item("search_open_files",browse,this::searchOpenFiles),ContextMenuEntry.divider(),item("assist.tools",active!=null,()->codeToolsMenu(x,y)))).category(accent()));
     }
+    private Runnable quickActions;
+    public void quickActions(Runnable action){quickActions=Objects.requireNonNull(action);}
+
     private ScriptSearchOverlay palette(ScriptSearchOverlay overlay,int mode){
         return overlay.modes(mode,List.of(
-            new ScriptSearchOverlay.Mode(tr("search_files"),canBrowseFiles(),this::searchFiles),
-            new ScriptSearchOverlay.Mode(tr("search_text"),active!=null&&pending==null,this::searchText),
-            new ScriptSearchOverlay.Mode(tr("search_project_text"),canBrowseFiles(),this::searchProjectText),
-            new ScriptSearchOverlay.Mode(tr("search_goto_line"),active!=null&&pending==null,this::goToLine),
-            new ScriptSearchOverlay.Mode(tr("search_open_files"),canBrowseFiles(),this::searchOpenFiles)));
+            new ScriptSearchOverlay.Mode(tr("mode_files"),canBrowseFiles(),this::searchFiles),
+            new ScriptSearchOverlay.Mode(tr("mode_text"),active!=null&&pending==null,this::searchText),
+            new ScriptSearchOverlay.Mode(tr("mode_project"),canBrowseFiles(),this::searchProjectText),
+            new ScriptSearchOverlay.Mode(tr("mode_line"),active!=null&&pending==null,this::goToLine),
+            new ScriptSearchOverlay.Mode(tr("mode_open"),canBrowseFiles(),this::searchOpenFiles),
+            new ScriptSearchOverlay.Mode(tr("mode_actions"),quickActions!=null,value->{if(quickActions!=null)quickActions.run();})));
     }
     public void goToLine(String initial){goToLine();if(overlays.top() instanceof NameDialogOverlay dialog&&initial.matches("[0-9]{1,9}"))dialog.initialValue(initial);}
     public void goToLine(){
@@ -1357,7 +1732,7 @@ public final class ScriptProjectEditor extends MaredComponent implements Disposa
     }
     public void fileMenu(int x,int y){
         boolean manage=canManageFiles();String target=filesPane.selectedEntry;
-        overlays.push(new ContextMenuOverlay(x,y,List.of(
+        var entries = new ArrayList<>(List.of(
                 item("new_file",manage,()->createHere(false)),
                 item("new_folder",canCreateFolder(),()->createHere(true)),
                 item("new_java_type",manage,()->newJavaTypeMenu(x,y)),
@@ -1377,7 +1752,18 @@ public final class ScriptProjectEditor extends MaredComponent implements Disposa
                 ContextMenuEntry.of(tr("split.toggle"),this::toggleSplit),
                 item("split.open_right",project!=null&&files.contains(target)&&com.fixmer.genesis.technology.scripts.GradleProjectImport.editable(target),()->openRight(target)),
                 item("assist.tools",active!=null,()->codeToolsMenu(x,y))
-        )).category(accent()));
+        ));
+        if (sharedActive132() && active != null && shared132.canRecoverDraft(active.file)) {
+            var workspace = shared132;
+            String file = active.file;
+            String title = MaredLang.get("mared.workspace122.server_copy");
+            entries.add(ContextMenuEntry.divider());
+            entries.add(ContextMenuEntry.of(title, () -> overlays.push(new ConfirmDialogOverlay(
+                    title, MaredLang.get("mared.workspace122.server_copy_confirm") + "\n" + file, () -> {
+                        if (shared132 == workspace && sharedActive132()) workspace.recoverServerCopy(file);
+                    }, true, accent(), true, "mared.dialog.confirm"))));
+        }
+        overlays.push(new ContextMenuOverlay(x,y,entries).category(accent()));
     }
     public void runMenu(int x,int y){if(contentProject145()){contentMenu145(x,y,false);return;}if(commandsMode133){overlays.push(new ContextMenuOverlay(x,y,List.of(item("launch_file",canLaunchPrimary(),this::launchPrimary),item("stop_java",commandRuns133.canStop(),this::stopPrimary),item("check",active!=null,this::checkCommands133),item("copy_output",true,()->commandRuns133.toggleAllLogs()))).category(accent()));return;}
         overlays.push(new ContextMenuOverlay(x,y,List.of(item("remote_test152",hasBuildReport()&&com.fixmer.mared.technology.server.setup.RemoteTestScreen152.available(),()->artifactMenu(x,y)),item(importedGradle?"mod_build_apply":"server_apply",canApplyModule(),this::applyServerModule),item("set99.apply_all",canApplyNativeMod(),this::reviewBuiltMods99),item("set99.remove",canApplyNativeMod(),this::removeManagedMod99),item(watchApply?"watch_on":"watch_off",importedGradle&&!readOnly&&pending==null&&!javaRunning(),this::toggleWatchApply),item(BackgroundAutoApply.selected(storage.root(),project==null?"":project.id())?"background.on":"background.off",importedGradle&&!readOnly&&pending==null&&!javaRunning(),this::toggleBackgroundApply),item("background.report",true,this::backgroundReport),item("background.pause",true,()->BackgroundAutoApply.pause()),item("background.resume",true,()->BackgroundAutoApply.resume()),item("background.retry",true,()->BackgroundAutoApply.retry()),item("background.stop",true,()->BackgroundAutoApply.stop()),item("dev_restart_client",NativeWorldTarget.capture()!=null&&!readOnly&&pending==null&&!javaRunning(),this::restartClientFromMenu),item("mod_export_tested",project!=null&&importedGradle&&pending==null&&!javaRunning()&&!readOnly,this::exportTestedMod),item("server_stop",canManageModule(false),()->manageServerModule(false)),item("server_rollback",canManageModule(true),()->manageServerModule(true)),item("server_status",project!=null&&(importedGradle||ServerProjectApplies.available()),this::showServerStatus),item("server_api_export",!readOnly&&project!=null&&pending==null&&!javaRunning(),this::exportServerApi),ContextMenuEntry.divider(),item("run_java",canRunJava(),this::runJava),(canBuildGradle()?ContextMenuEntry.of(tr("build_gradle")+" · "+gradleTask,this::buildGradle):ContextMenuEntry.disabled(tr("build_gradle")+" · "+gradleTask)),item("build_report",hasBuildReport(),()->buildReportMenu(x,y)),item("diagnostics",hasBuildReport(),()->diagnosticsMenu(x,y)),item("artifact_deliver_menu",hasBuildReport(),()->artifactMenu(x,y)),item("stop_java",nativeUiLocked||!readOnly&&javaRunning(),this::stopJava),ContextMenuEntry.divider(),item("tasks_load",canBuildGradle(),this::discoverGradleTasks),item("tasks_choose",project!=null&&taskCatalogs.containsKey(project.id()),this::chooseGradleTask),item("tasks_report",project!=null&&taskReports.containsKey(project.id()),this::showTaskReport),item("gradle_task",canConfigureGradle(),this::configureGradleTask),item("dependencies",canBuildGradle(),this::manageDependencies),item("build_timeout_minutes",canConfigureGradle(),()->configureBuildOption("build_timeout_minutes")),item("build_max_workers",canConfigureGradle(),()->configureBuildOption("build_max_workers")),item("entry_point",canRunJava(),this::configureEntryPoint),item("jdk_home",!readOnly&&canConfigureBuildTools(),()->configureBuildTool("java_home")),item("wrapper_jar",!readOnly&&canConfigureBuildTools(),()->configureBuildTool("wrapper_jar")),item("check_build_tools",!readOnly&&canConfigureBuildTools(),this::checkBuildTools),ContextMenuEntry.divider(),item("libraries_path",hasJavaProject(),this::copyLibrariesPath),item("resources_path",hasJavaProject(),this::copyResourcesPath),item("copy_output",hasRunOutput(),this::copyRunOutput))).category(accent()));
@@ -1495,6 +1881,118 @@ public final class ScriptProjectEditor extends MaredComponent implements Disposa
             submit(()->{storage.createFile(p.id(),path,!commandsMode133&&preferences.scriptsJavaSnippet?com.fixmer.genesis.technology.scripts.JavaFileTemplate.source(path):"");return projectFiles(p);},result->{applyProjectFiles((ProjectFiles)result);open(path);});
         },accent(),false,name->com.fixmer.genesis.technology.scripts.GradleProjectImport.editable(newFilePath(commandsMode133&&!name.contains(".")?name+".mcfunction":name,parent,imported))?null:tr("bad_file")).customInput().acceptLabel("mared.dialog.create").maxLength(RepositoryPath.MAX_LENGTH));
     }
+
+    public List<ContextMenuEntry> modSectionActions(String section, int x, int y) {
+        var actions = new ArrayList<ContextMenuEntry>();
+        switch (section) {
+            case "projects" -> {
+                actions.add(item("new_neoforge", canConfigureBuildTools(), this::newNeoForgeProject));
+                actions.add(item("import_folder", canImportGradle(), this::browseImportFolder));
+            }
+            case "scripts" -> {
+                actions.add(item("new_java_type", canManageFiles(), () -> newJavaTypeMenu(x, y)));
+                actions.add(item("assist.snippets", canAssistEdit(), () -> snippetsMenu(x, y)));
+                actions.add(item("diagnostics", hasBuildReport(), () -> diagnosticsMenu(x, y)));
+            }
+            case "build" -> {
+                actions.add(item("build_gradle", canBuildGradle(), this::buildGradle));
+                actions.add(new ContextMenuEntry(MaredLang.get("mared.mods.tests"), canBuildGradle() && !sharedActive132()
+                        ? this::runGradleTests : null, canBuildGradle() && !sharedActive132(), false));
+                actions.add(item("tasks_load", canBuildGradle(), this::discoverGradleTasks));
+                actions.add(item("dependencies", canConfigureGradle(), this::manageDependencies));
+                actions.add(item("artifact_deliver_menu", hasBuildReport(), () -> artifactMenu(x, y)));
+                actions.add(item("diagnostics", hasBuildReport(), () -> diagnosticsMenu(x, y)));
+            }
+            default -> {
+                for (var kind : ModSectionTemplates.forSection(section)) {
+                    boolean enabled = importedGradle && canManageFiles() && !sharedActive132();
+                    actions.add(new ContextMenuEntry(MaredLang.get(kind.key()), () -> createModTemplate(kind), enabled, false));
+                }
+                if (section.equals("models")) actions.add(new ContextMenuEntry(
+                        MaredLang.get("mared.mods.preview_model"), this::previewModel, activeJson(), false));
+                if (section.equals("animations")) actions.add(new ContextMenuEntry(
+                        MaredLang.get("mared.mods.preview_animation"), this::previewAnimation, activeJson(), false));
+                if (section.equals("resources")) actions.add(new ContextMenuEntry(
+                        MaredLang.get("mared.mods.preview_texture"), this::previewTexture, pngSelected(), false));
+                if (activeJson()) actions.add(ContextMenuEntry.of(MaredLang.get("mared.mods.verify_json"), this::verifyJson));
+            }
+        }
+        return actions;
+    }
+
+    private void createModTemplate(ModSectionTemplates.Kind kind) {
+        if (!importedGradle || !canManageFiles() || sharedActive132()) return;
+        Project target = project;
+        overlays.push(new NameDialogOverlay(MaredLang.get(kind.key()), id -> {
+            if (!canManageFiles() || project != target) return;
+            var template = ModSectionTemplates.create(kind, id);
+            submit(() -> {
+                storage.createTemplateFiles(target.id(), template.files());
+                return projectFiles(target);
+            }, result -> {
+                applyProjectFiles((ProjectFiles) result);
+                open(template.mainFile());
+            });
+        }, accent(), false, id -> {
+            try {
+                ModSectionTemplates.create(kind, id);
+                return null;
+            } catch (IllegalArgumentException invalid) {
+                return MaredLang.get("mared.mods.template_invalid");
+            }
+        }).customInput().inputLabel("mared.mods.template_id").maxLength(128).initialValue("example:example_entry")
+                .acceptLabel("mared.dialog.create"));
+    }
+
+    private boolean activeJson() {
+        return active != null && documents.containsKey(active)
+                && (active.file.endsWith(".json") || active.file.endsWith(".bbmodel") || active.file.endsWith(".mcmeta"));
+    }
+
+    private boolean pngSelected() {
+        return canBrowseFiles() && !sharedActive132() && filesPane.selectedEntry.toLowerCase(Locale.ROOT).endsWith(".png");
+    }
+
+    private void verifyJson() {
+        if (!activeJson()) return;
+        try {
+            ProjectAssetPreview.parseJson(documents.get(active).currentText());
+            message = MaredLang.get("mared.mods.json_valid");
+        } catch (IllegalArgumentException error) {
+            report(error.getMessage());
+        }
+    }
+
+    private void previewModel() {
+        if (!activeJson()) return;
+        try {
+            overlays.push(ProjectAssetPreview.model(active.file, documents.get(active).currentText(), accent()));
+        } catch (IllegalArgumentException error) {
+            report(error.getMessage());
+        }
+    }
+
+    private void previewAnimation() {
+        if (!activeJson()) return;
+        try {
+            overlays.push(ProjectAssetPreview.animation(active.file, documents.get(active).currentText(), accent()));
+        } catch (IllegalArgumentException error) {
+            report(error.getMessage());
+        }
+    }
+
+    private void previewTexture() {
+        if (!pngSelected()) return;
+        String id = project.id();
+        String file = filesPane.selectedEntry;
+        submit(() -> storage.asset(id, file), result -> {
+            try {
+                overlays.push(ProjectAssetPreview.texture(file, (byte[]) result, accent()));
+            } catch (java.io.IOException | IllegalArgumentException error) {
+                report(error.getMessage());
+            }
+        });
+    }
     public void save(){
         if(sharedActive132()){shared132.flush132();return;}
         if(readOnly||active==null||pending!=null||disposed)return;Key key=active;if((builds.busy()||buildPreparing)&&key.project.equals(buildProject)){report(tr("save_during_build"));return;}var d=documents.get(key);String before=d.lastSavedText,text=d.currentText();
@@ -1532,50 +2030,143 @@ public final class ScriptProjectEditor extends MaredComponent implements Disposa
     @Override public void onFocusLost(){leftEditor.setFocused(false);rightEditor.setFocused(false);draggingDivider=false;}
     @Override public void layout(MaredBounds b){super.layout(b);syncPanes();}
     @Override protected void safeRender(MaredRenderContext ctx){
-        syncPanes();leftEditor.setAccentColor(accent());rightEditor.setAccentColor(accent());if(active!=null){var syntaxDocument=documents.get(active);if(syntaxDocument!=null)configureSyntax(active,syntaxDocument);}var g=ctx.graphics();var font=ctx.font();
-        var hits=new ArrayList<TabHit>();int tx=bounds.x()+4;
-        var visibleTabs=new ArrayList<Key>();if(project!=null)for(Key key:documents.keySet())if(key.project.equals(project.id())&&(!sharedActive132()||files.contains(key.file)))visibleTabs.add(key);
-        if(revealTab&&active!=null){int ai=visibleTabs.indexOf(active);if(ai>=0){tabOffset=ai;int used=0;for(int i=ai;i>=0;i--){Key candidate=visibleTabs.get(i);var d=documents.get(candidate);int tw=Math.min(150,Math.max(45,font.width(RepositoryPath.leaf(candidate.file)+(d.dirty?" *":""))+22))+2;used+=tw;if(used>bounds.width()-8)break;tabOffset=i;}}revealTab=false;}
-        tabOffset=Math.max(0,Math.min(tabOffset,Math.max(0,visibleTabs.size()-1)));
-        for(int i=tabOffset;i<visibleTabs.size();i++){Key key=visibleTabs.get(i);var doc=documents.get(key);String label=RepositoryPath.leaf(key.file)+(doc.dirty?" *":"");int tw=Math.min(150,Math.max(45,font.width(label)+22));if(tx+tw>bounds.right()-4)break;
-            boolean chosen=key.equals(active);if(chosen)g.fill(tx,bounds.y()+1,tx+tw,bounds.y()+17,raised());
-            g.drawString(font,font.plainSubstrByWidth(label,tw-20),tx+4,bounds.y()+4,chosen?text():dim(),false);
-            if(!readOnly)g.drawString(font,"×",tx+tw-12,bounds.y()+4,dim(),false);hits.add(new TabHit(key,tx,tw));tx+=tw+2;
-        }tabHits=List.copyOf(hits);
-        if(visibleTabs.isEmpty())g.drawString(font,font.plainSubstrByWidth(tr("empty"),Math.max(0,bounds.width()-8)),bounds.x()+4,bounds.y()+4,dim(),false);
-        String status=(readOnly?tr("read_only")+" · ":"")+(active==null?projectName():active.file)+(message.isEmpty()?"":" · "+message);
-        if(splitVisible){
-            for(int index=0;index<2;index++){
-                Key key=index==0?panes.left():panes.right();var widget=index==0?leftEditor:rightEditor;
-                String label=(index+1)+" · "+(key==null?tr("split.choose"):key.file+(documents.get(key).dirty?" *":""));
-                g.drawString(font,font.plainSubstrByWidth(label,Math.max(0,widget.getWidth()-8)),widget.getX()+2,bounds.y()+19,widget==editor?accent():dim(),false);
-            }
-        }else g.drawString(font,font.plainSubstrByWidth(status,Math.max(0,bounds.width()-8)),bounds.x()+4,bounds.y()+19,dim(),false);
+        syncPanes();
+        leftEditor.setAccentColor(accent());
+        rightEditor.setAccentColor(accent());
+        var syntaxDocument=active==null?null:documents.get(active);
+        if(syntaxDocument!=null)configureSyntax(active,syntaxDocument);
+        var g=ctx.graphics();
+        WorkbenchPaint.fill(g,new Rect(bounds.x(),bounds.y(),bounds.width(),bounds.height()),paper());
+        paintTabs(ctx);
         startHits=List.of();
         if(splitVisible){
-            if(panes.left()!=null)leftEditor.render(g,ctx.mouseX(),ctx.mouseY(),0);
-            if(panes.right()!=null)rightEditor.render(g,ctx.mouseX(),ctx.mouseY(),0);
-            g.fill(dividerX,bounds.y()+34,dividerX+5,bounds.bottom()-2,raised());
-            var selected=panes.rightFocused()?rightEditor:leftEditor;
-            g.fill(selected.getX(),bounds.y()+32,selected.getX()+selected.getWidth(),bounds.y()+33,accent());
-            if(panes.right()==null)g.drawString(font,font.plainSubstrByWidth(tr("split.empty"),Math.max(0,rightEditor.getWidth()-8)),rightEditor.getX()+4,rightEditor.getY()+4,dim(),false);
-            if(panes.left()==null)g.drawString(font,font.plainSubstrByWidth(tr("split.choose"),Math.max(0,leftEditor.getWidth()-8)),leftEditor.getX()+4,leftEditor.getY()+4,dim(),false);
-        }else if(active!=null)editor.render(g,ctx.mouseX(),ctx.mouseY(),0);else renderStart(ctx);
+            paintPath(ctx,panes.left(),leftEditor.getX(),leftEditor.getWidth(),editor==leftEditor);
+            paintPath(ctx,panes.right(),rightEditor.getX(),rightEditor.getWidth(),editor==rightEditor);
+            paintPane(ctx,panes.left(),leftEditor);
+            paintPane(ctx,panes.right(),rightEditor);
+            g.fill(dividerX+2,bounds.y()+TAB_HEIGHT,dividerX+3,bounds.bottom()-2,draggingDivider?accent():edge());
+        }else{
+            paintPath(ctx,active,leftEditor.getX(),leftEditor.getWidth(),true);
+            if(active!=null)editor.render(g,ctx.mouseX(),ctx.mouseY(),0);
+            else renderStart(ctx);
+        }
         if(sharedActive132())shared132.renderPeers132(g);
     }
-    @Override public boolean mouseClicked(double x,double y,int button){if(!contains(x,y))return false;requestFocus();
-        if(splitVisible&&y>=bounds.y()+34){
+
+    private void paintTabs(MaredRenderContext ctx){
+        var g=ctx.graphics();var font=ctx.font();
+        int height=Math.min(TAB_HEIGHT,bounds.height());
+        var band=new Rect(bounds.x(),bounds.y(),bounds.width(),height);
+        WorkbenchPaint.fill(g,band,header());
+        var keys=new ArrayList<Key>();
+        if(project!=null)for(Key key:documents.keySet())
+            if(key.project.equals(project.id())&&(!sharedActive132()||files.contains(key.file)))keys.add(key);
+        int[] widths=keys.stream().mapToInt(key->Math.clamp(font.width(RepositoryPath.leaf(key.file))+48,62,174)).toArray();
+        tabStrip=DocumentTabs.layout(band.inset(1),widths,tabOffset,revealTab?keys.indexOf(active):-1);
+        tabOffset=tabStrip.first();
+        revealTab=false;
+        var hits=new ArrayList<TabHit>();
+        for(var item:tabStrip.tabs()){
+            var key=keys.get(item.index());
+            var area=item.bounds();
+            boolean current=key.equals(active), over=area.contains(ctx.mouseX(),ctx.mouseY());
+            int color=current?raised():over?hover():navigation();
+            WorkbenchPaint.fill(g,area,color);
+            g.fill(area.x(),area.y(),area.right(),area.y()+1,current?accent():edge());
+            if(area.width()>=26)FileIcons.file(g,area.x()+6,area.y()+6,color,key.file);
+            int reserve=area.width()>=52?16:0;
+            var close=new Rect(area.right()-reserve-1,area.y(),reserve,area.height());
+            int pad=area.width()>=26?19:4;
+            int nameWidth=Math.max(0,area.width()-pad-reserve-4);
+            String label=RepositoryPath.leaf(key.file);
+            g.drawString(font,TextUtils.ellipsize(font,label,nameWidth),area.x()+pad,area.y()+6,
+                    WorkbenchTheme.readable(current?text():dim(),color,4.5),false);
+            if(reserve>0){
+                boolean dirty=documents.get(key).dirty;
+                if(!readOnly&&(close.contains(ctx.mouseX(),ctx.mouseY())||!dirty))
+                    WorkbenchPaint.control(g,font,close,"×",Role.QUIET,true,close.contains(ctx.mouseX(),ctx.mouseY()),false);
+                else if(dirty)g.fill(close.x()+6,close.y()+8,close.x()+10,close.y()+12,WorkbenchTheme.readable(warn(),color,3));
+            }
+            hits.add(new TabHit(key,area,close));
+        }
+        tabHits=List.copyOf(hits);
+        paintTabArrow(ctx,tabStrip.previous(),"‹",tabOffset>0);
+        paintTabArrow(ctx,tabStrip.next(),"›",tabStrip.more());
+    }
+
+    private void paintTabArrow(MaredRenderContext ctx,Rect area,String label,boolean enabled){
+        WorkbenchPaint.control(ctx.graphics(),ctx.font(),area,label,Role.QUIET,enabled,area.contains(ctx.mouseX(),ctx.mouseY()),false);
+    }
+
+    private void paintPath(MaredRenderContext ctx,Key key,int x,int width,boolean current){
+        var g=ctx.graphics();var font=ctx.font();int y=bounds.y()+TAB_HEIGHT;
+        var area=new Rect(x,y,width,Math.min(PATH_HEIGHT,Math.max(0,bounds.bottom()-y)));
+        if(area.height()<font.lineHeight+4)return;
+        int bg=WorkbenchTheme.blend(paper(),navigation(),.52f);
+        WorkbenchPaint.fill(g,area,bg);
+        g.fill(x,area.bottom()-1,area.right(),area.bottom(),current?WorkbenchTheme.blend(edge(),accent(),.57f):edge());
+        String leaf=key==null?(splitVisible?tr("split.choose"):projectName()):RepositoryPath.leaf(key.file);
+        String parent=key==null?"":RepositoryPath.parent(key.file).replace("/"," › ");
+        if(key!=null)parent=projectName()+(parent.isEmpty()?"":" › "+parent);
+        String status=current?(message.isEmpty()&&readOnly?tr("read_only"):message):"";
+        int statusWidth=status.isEmpty()||width<110?0:Math.min(width/3,font.width(status)+10);
+        if(statusWidth>0){
+            g.drawString(font,TextUtils.ellipsize(font,status,statusWidth-9),area.right()-statusWidth+3,y+4,
+                    WorkbenchTheme.readable(dim(),bg,4.5),false);
+        }
+        int available=Math.max(0,width-statusWidth-12), cursor=x+6;
+        int nameWidth=Math.min(available,font.width(leaf));
+        String prefix=available-nameWidth>24&&!parent.isEmpty()
+                ?TextUtils.ellipsize(font,parent,Math.max(0,available-nameWidth-font.width("  ›  ")))+"  ›  ":"";
+        g.drawString(font,prefix,cursor,y+4,WorkbenchTheme.readable(dim(),bg,4.5),false);
+        cursor+=font.width(prefix);
+        g.drawString(font,TextUtils.ellipsize(font,leaf,Math.max(0,available-font.width(prefix))),cursor,y+4,
+                WorkbenchTheme.readable(text(),bg,4.5),false);
+    }
+
+    private void paintPane(MaredRenderContext ctx,Key key,MaredMultiLineEditBox widget){
+        if(key!=null){
+            widget.render(ctx.graphics(),ctx.mouseX(),ctx.mouseY(),0);
+            return;
+        }
+        String label=TextUtils.ellipsize(ctx.font(),tr("split.empty"),Math.max(0,widget.getWidth()-16));
+        ctx.graphics().drawString(ctx.font(),label,widget.getX()+8,widget.getY()+10,dim(),false);
+    }
+
+    @Override public boolean mouseClicked(double x,double y,int button){
+        if(!contains(x,y))return false;requestFocus();
+        if(y<bounds.y()+TAB_HEIGHT){
+            if(button==0&&tabStrip!=null){
+                if(tabStrip.previous().contains(x,y)&&tabOffset>0){tabOffset--;return true;}
+                if(tabStrip.next().contains(x,y)&&tabStrip.more()){tabOffset++;return true;}
+            }
+            for(TabHit tab:tabHits)if(tab.area.contains(x,y)){
+                if(button==0&&net.minecraft.client.gui.screens.Screen.hasAltDown()){openRight(tab.key.file);return true;}
+                activate(tab.key);
+                if(button==0&&!readOnly&&tab.close.contains(x,y))closeDocument();
+                else if(button==1)fileMenu((int)x,(int)y);
+                break;
+            }
+            return true;
+        }
+        if(y<bounds.y()+EDITOR_TOP)return true;
+        if(splitVisible){
             if(button==0&&x>=dividerX&&x<dividerX+5){draggingDivider=true;return true;}
             focusPane(x>=dividerX+5);
         }
-        if(y<bounds.y()+18){for(TabHit tab:tabHits)if(x>=tab.x&&x<tab.x+tab.width){if(button==0&&net.minecraft.client.gui.screens.Screen.hasAltDown()){openRight(tab.key.file);return true;}activate(tab.key);if(button==0&&!readOnly&&x>=tab.x+tab.width-16)closeDocument();else if(button==1)fileMenu((int)x,(int)y);return true;}return true;}
-        if(active==null){if(splitVisible){if(button==0)choosePaneDocument((int)x,(int)y);return true;}if(button==0)for(StartHit hit:startHits)if(hit.bounds.contains(x,y)){hit.action.run();break;}return true;}
-        editor.mouseClicked(x,y,button);return true;}
+        if(active==null){
+            if(splitVisible){if(button==0)choosePaneDocument((int)x,(int)y);return true;}
+            if(button==0)for(StartHit hit:startHits)if(hit.bounds.contains(x,y)){hit.action.run();break;}
+            return true;
+        }
+        editor.mouseClicked(x,y,button);
+        return true;
+    }
     @Override public boolean mouseDragged(double x,double y,int button,double dx,double dy){
         if(draggingDivider&&button==0){com.fixmer.mared.MaredSettings.setLayoutSplitRatio((float)((x-bounds.x()-2)/Math.max(1,bounds.width()-9)));syncPanes();return true;}
         return active!=null&&editor.mouseDragged(x,y,button,dx,dy);}
     @Override public boolean mouseReleased(double x,double y,int button){if(draggingDivider){draggingDivider=false;return true;}return active!=null&&editor.mouseReleased(x,y,button);}
-    @Override public boolean mouseScrolled(double x,double y,double dx,double dy){if(contains(x,y)&&active==null&&y>=bounds.y()+34){startScroll=Math.max(0,Math.min(startScroll+(dy<0?24:dy>0?-24:0),startMaxScroll));return true;}if(contains(x,y)&&y<bounds.y()+18){tabOffset+=dy<0?1:dy>0?-1:0;return true;}if(splitVisible&&contains(x,y)&&y>=bounds.y()+34){var target=x>=dividerX+5?rightEditor:leftEditor;Key key=target==rightEditor?panes.right():panes.left();return key!=null&&target.mouseScrolled(x,y,dx,dy);}return contains(x,y)&&active!=null&&editor.mouseScrolled(x,y,dx,dy);}
+    @Override public boolean mouseScrolled(double x,double y,double dx,double dy){if(contains(x,y)&&active==null&&y>=bounds.y()+EDITOR_TOP){startScroll=Math.max(0,Math.min(startScroll+(dy<0?24:dy>0?-24:0),startMaxScroll));return true;}if(contains(x,y)&&y<bounds.y()+TAB_HEIGHT){tabOffset+=dy<0&&tabStrip!=null&&tabStrip.more()?1:dy>0?-1:0;return true;}if(splitVisible&&contains(x,y)&&y>=bounds.y()+EDITOR_TOP){var target=x>=dividerX+5?rightEditor:leftEditor;Key key=target==rightEditor?panes.right():panes.left();return key!=null&&target.mouseScrolled(x,y,dx,dy);}return contains(x,y)&&active!=null&&editor.mouseScrolled(x,y,dx,dy);}
     @Override public boolean keyPressed(int key,int scan,int mods){
         if(!isFocused())return false;
         if((mods&2)!=0&&key==92){toggleSplit();return true;}
@@ -1583,7 +2174,8 @@ public final class ScriptProjectEditor extends MaredComponent implements Disposa
         if((mods&2)!=0&&key==50&&splitVisible){focusPane(true);return true;}
         if(active==null)return false;
         boolean ctrl=(mods&2)!=0,shift=(mods&1)!=0;
-        if(ctrl&&key==74){if(shift)codeToolsMenu(bounds.x()+12,bounds.y()+42);else snippetsMenu(bounds.x()+12,bounds.y()+42);return true;}
+        if(key==74&&(mods&15)==3){codeToolsMenu(bounds.x()+12,bounds.y()+42);return true;}
+        if(key==74&&(mods&15)==6){snippetsMenu(bounds.x()+12,bounds.y()+42);return true;}
         if(ctrl&&key==72){replaceOptionsMenu(bounds.x()+12,bounds.y()+42);return true;}
         if(ctrl&&key==77){bracketAction(shift);return true;}
         if(ctrl&&shift&&key==75){deleteEditorLines();return true;}
@@ -1603,8 +2195,9 @@ public final class ScriptProjectEditor extends MaredComponent implements Disposa
     }
     @Override public boolean charTyped(char c,int mods){return !readOnly&&isFocused()&&active!=null&&editor.charTyped(c,mods);}
     private final class FilesPane extends MaredComponent {
-        private static final int ROW_HEIGHT=20,MAX_VIEW_STATES=64,MAX_PROJECT_TREES=16;
+        private static final int ROW_HEIGHT=18,ADDRESS_HEIGHT=21,INDENT=12,MAX_VIEW_STATES=64,MAX_PROJECT_TREES=16;
         private record ExplorerRow(String project,String path,String label,int depth,boolean directory,boolean root) {}
+        private record AddressLink(Rect bounds,String folder) {}
         private final class ViewState {final Set<String> expanded=new HashSet<>();String selectedFolder="",selectedEntry="";int scroll;}
         private final LinkedHashMap<String,ViewState> views=new LinkedHashMap<>();
         private final LinkedHashMap<String,ProjectFileTree> snapshots=new LinkedHashMap<>();
@@ -1613,17 +2206,25 @@ public final class ScriptProjectEditor extends MaredComponent implements Disposa
         private ProjectFileTree tree=ProjectFileTree.of(List.of());
         private List<ProjectFileTree.Row> rows=List.of();
         private List<ExplorerRow> displayRows=List.of();
+        private List<FileTreeBranches.Row> branches=List.of();
+        private ExplorerRow hinted;
+        private long hoverSince;
+        private List<AddressLink> addressLinks=List.of();
+        private Rect upButton=new Rect(0,0,0,0);
         private int scroll;
         private String selectedEntry="";
-        private int count(){return displayRows.size()+1;}
-        private int visibleRows(){return Math.max(1,Math.max(0,bounds.height()-18)/ROW_HEIGHT);}
+        private int count(){return displayRows.size();}
+        private int visibleRows(){return Math.max(1,Math.max(0,bounds.height()-ADDRESS_HEIGHT)/ROW_HEIGHT);}
         private void clampScroll(){scroll=Math.max(0,Math.min(scroll,Math.max(0,count()-visibleRows())));view.scroll=scroll;}
         private void prune(){var ids=new HashSet<String>();for(Project p:projects)ids.add(p.id());snapshots.keySet().retainAll(ids);openedProjects.retainAll(ids);rebuild();}
         private void rebuild(){
             rows=filtered145(tree).rows(view.expanded);var display=new ArrayList<ExplorerRow>();
             for(Project p:projects){display.add(new ExplorerRow(p.id(),"",p.id(),0,true,true));ProjectFileTree cached=snapshots.get(p.id());ViewState state=views.get(p.id());
                 if(openedProjects.contains(p.id())&&cached!=null&&state!=null)for(var row:filtered145(cached).rows(state.expanded))display.add(new ExplorerRow(p.id(),row.path(),row.label(),row.depth()+1,row.directory(),false));
-            }displayRows=List.copyOf(display);clampScroll();
+            }
+            displayRows=List.copyOf(display);
+            branches=FileTreeBranches.layout(display.stream().mapToInt(ExplorerRow::depth).toArray());
+            clampScroll();
         }
         private void update(String id,ProjectFileTree snapshot){
             view.scroll=scroll;view.selectedEntry=selectedEntry;
@@ -1633,35 +2234,141 @@ public final class ScriptProjectEditor extends MaredComponent implements Disposa
             if(!snapshots.containsKey(id))openedProjects.add(id);snapshots.remove(id);snapshots.put(id,snapshot);
             while(snapshots.size()>MAX_PROJECT_TREES){String oldest=snapshots.keySet().iterator().next();snapshots.remove(oldest);openedProjects.remove(oldest);}
             while(views.size()>MAX_VIEW_STATES){String oldest=views.keySet().iterator().next();views.remove(oldest);snapshots.remove(oldest);openedProjects.remove(oldest);}
-            view=next;selectedEntry=next.selectedEntry;tree=snapshot;view.expanded.retainAll(tree.directories());
+            view=next;scroll=next.scroll;selectedEntry=next.selectedEntry;tree=snapshot;view.expanded.retainAll(tree.directories());
             if(!tree.directories().contains(view.selectedFolder))view.selectedFolder="";if(!tree.containsFile(selectedEntry)&&!tree.directories().contains(selectedEntry))selectedEntry="";rebuild();
         }
         private String newFileParent(){return view.selectedFolder;}
         private void setExpanded(boolean expanded){view.expanded.clear();if(expanded){view.expanded.addAll(tree.directories());if(project!=null)openedProjects.add(project.id());}rebuild();}
-        private int position(String id,String path){for(int i=0;i<displayRows.size();i++){var row=displayRows.get(i);if(row.project.equals(id)&&row.path.equals(path))return i+1;}return -1;}
+        private int position(String id,String path){for(int i=0;i<displayRows.size();i++){var row=displayRows.get(i);if(row.project.equals(id)&&row.path.equals(path))return i;}return -1;}
         private void ensureVisible(int position){if(position<0)return;if(position<scroll)scroll=position;else if(position>=scroll+visibleRows())scroll=position-visibleRows()+1;clampScroll();}
         private void reveal(Key key){
             if(project==null||!project.id().equals(key.project)||!tree.containsFile(key.file))return;selectedEntry=key.file;openedProjects.add(key.project);
             view.expanded.addAll(tree.ancestors(key.file));view.selectedFolder=RepositoryPath.parent(key.file);rebuild();ensureVisible(position(key.project,key.file));
         }
-        @Override protected void safeRender(MaredRenderContext ctx){
-            clampScroll();var f=ctx.font();var g=ctx.graphics();String hoverPath133="";java.util.List<com.fixmer.genesis.technology.workspace.live122.WorkspaceActivity152.Person> hoverPeople152=java.util.List.of();g.enableScissor(bounds.x(),bounds.y(),bounds.right(),Math.max(bounds.y(),bounds.bottom()-15));
-            try{for(int position=scroll,end=Math.min(count(),scroll+visibleRows());position<end;position++){
-                int y=bounds.y()+3+(position-scroll)*ROW_HEIGHT;if(position==0){g.drawString(f,tr("projects"),bounds.x()+4,y,dim(),false);continue;}
-                var row=displayRows.get(position-1);boolean current=project!=null&&project.id().equals(row.project);int guide=current?(accent()&0xFFFFFF)|0x88000000:dim();
-                int x=bounds.x()+4+Math.min(row.depth*13,Math.max(0,bounds.width()-45));boolean selected=current&&row.path.equals(selectedEntry);
-                if(selected)g.fill(bounds.x()+2,y-2,bounds.right()-2,y+17,selected());
-                ViewState state=views.get(row.project);boolean expanded=row.root?openedProjects.contains(row.project):state!=null&&state.expanded.contains(row.path);
-                var document=documents.get(new Key(row.project,row.path));var people152=shared132!=null&&row.project.equals(sharedId132)?shared132.people152(row.path):java.util.List.<com.fixmer.genesis.technology.workspace.live122.WorkspaceActivity152.Person>of();int dot152=people152.isEmpty()?0:10;
-                String label=(shared132!=null&&row.root&&row.project.equals(sharedId132)?shared132.context132().getOrDefault("title",row.label):row.label)+(document!=null&&document.dirty?" *":"");
-                if(row.directory){g.fill(x+10,y+5,x+20,y+12,row.root?text():dim());g.fill(x+10,y+3,x+15,y+6,row.root?text():dim());g.drawString(f,expanded?"−":"+",x,y+2,dim(),false);}else{g.renderOutline(x+11,y+2,8,11,dim());g.fill(x+13,y+5,x+17,y+6,dim());g.fill(x+13,y+8,x+17,y+9,dim());}
-                if(dot152!=0){int rgb=0xff000000|com.fixmer.genesis.technology.workspace.live122.WorkspaceActivity152.color(people152,System.nanoTime());g.fill(x+25,y+6,x+31,y+10,rgb);g.fill(x+26,y+5,x+30,y+11,rgb);if(contains(ctx.mouseX(),ctx.mouseY())&&ctx.mouseX()>=x+23&&ctx.mouseX()<x+34&&ctx.mouseY()>=y+2&&ctx.mouseY()<y+15)hoverPeople152=people152;}
-                g.drawString(f,f.plainSubstrByWidth(label,Math.max(0,bounds.right()-x-26-dot152)),x+24+dot152,y+3,selected?text():row.root?text():dim(),false);
-                if(contains(ctx.mouseX(),ctx.mouseY())&&ctx.mouseY()>=y&&ctx.mouseY()<y+ROW_HEIGHT)hoverPath133=(project!=null&&row.project.equals(project.id())&&watchedDirectory!=null?watchedDirectory.toString():row.project)+(row.path.isEmpty()?"":" / "+row.path);
-            }}finally{g.disableScissor();}
-            if(!hoverPeople152.isEmpty())g.renderComponentTooltip(f,hoverPeople152.stream().<net.minecraft.network.chat.Component>map(person->net.minecraft.network.chat.Component.literal(person.label()+" · "+person.tool()).withStyle(style->style.withColor(person.rgb()))).toList(),ctx.mouseX(),ctx.mouseY());
-            else if(!hoverPath133.isEmpty())g.renderTooltip(f,net.minecraft.network.chat.Component.literal(hoverPath133),ctx.mouseX(),ctx.mouseY());
-            if(bounds.height()>=18)g.drawString(f,f.plainSubstrByWidth(tr("target_folder")+": "+projectName()+":/"+view.selectedFolder,Math.max(0,bounds.width()-8)),bounds.x()+4,bounds.bottom()-12,dim(),false);
+        private void goToFolder(String folder){
+            if(project==null||disposed||pending!=null||!folder.isEmpty()&&!tree.directories().contains(folder))return;
+            selectedEntry=view.selectedFolder=folder;
+            openedProjects.add(project.id());
+            if(!folder.isEmpty()){
+                view.expanded.addAll(ancestorsOf(folder));
+                view.expanded.add(folder);
+            }
+            rebuild();
+            ensureVisible(position(project.id(),folder));
+        }
+        private void address(MaredRenderContext ctx){
+            var g=ctx.graphics();var f=ctx.font();
+            int y=bounds.y(),w=bounds.width();
+            int h=Math.min(ADDRESS_HEIGHT,bounds.height());
+            addressLinks=List.of();upButton=new Rect(bounds.x(),y,0,0);
+            if(h<15||w<34)return;
+            WorkbenchPaint.fill(g,new Rect(bounds.x(),y,w,h),raised());
+            upButton=new Rect(bounds.x()+3,y+2,17,h-4);
+            WorkbenchPaint.control(g,f,upButton,"↑",Role.QUIET,!view.selectedFolder.isEmpty(),upButton.contains(ctx.mouseX(),ctx.mouseY()),false);
+            int right=bounds.right()-4,x=upButton.right()+3;
+            if(project==null){g.drawString(f,f.plainSubstrByWidth(tr("projects"),Math.max(0,right-x)),x,y+6,dim(),false);return;}
+            var folders=new ArrayList<String>();
+            for(String folder=view.selectedFolder;!folder.isEmpty();folder=RepositoryPath.parent(folder))folders.add(folder);
+            folders.add("");
+            int start=0,available=right-x;
+            for(int i=0;i<folders.size();i++){
+                String folder=folders.get(i),name=folder.isEmpty()?projectName():RepositoryPath.leaf(folder);
+                int span=f.width(name)+(i==0?7:14);
+                if(i>0&&span>available-12)break;
+                available-=span;start=i;
+            }
+            var links=new ArrayList<AddressLink>();
+            if(start+1<folders.size()&&right-x>40){
+                var crumb=new Rect(x,y+1,14,h-2);
+                WorkbenchPaint.control(g,f,crumb,"…",Role.QUIET,true,crumb.contains(ctx.mouseX(),ctx.mouseY()),false);
+                links.add(new AddressLink(crumb,""));x+=14;
+            }
+            for(int i=start;i>=0&&x<right;i--){
+                String folder=folders.get(i),name=folder.isEmpty()?projectName():RepositoryPath.leaf(folder);
+                String label=name+(i==0?"":" ›");
+                int span=Math.min(right-x,f.width(label)+5);
+                Rect crumb=new Rect(x,y+1,span,h-2);
+                if(crumb.contains(ctx.mouseX(),ctx.mouseY()))WorkbenchPaint.fill(g,crumb,hover());
+                g.drawString(f,f.plainSubstrByWidth(label,Math.max(0,span-4)),x+2,y+6,i==0?text():dim(),false);
+                links.add(new AddressLink(crumb,folder));x+=span;
+            }
+            addressLinks=List.copyOf(links);
+        }
+        @Override protected void safeRender(MaredRenderContext ctx) {
+            clampScroll();
+            var g=ctx.graphics();
+            var font=ctx.font();
+            address(ctx);
+            int top=Math.min(bounds.bottom(),bounds.y()+ADDRESS_HEIGHT);
+            if(top>=bounds.bottom())return;
+            Rect list=new Rect(bounds.x(),top,bounds.width(),bounds.bottom()-top);
+            WorkbenchPaint.fill(g,list,navigation());
+            var activity=shared132==null?null:shared132.activity152();
+            long now=System.nanoTime();
+            ExplorerRow hoverRow=null;
+            List<String> hint=List.of();
+            int baseX=bounds.x()+9;
+            int maxDepth=Math.max(0,(bounds.width()-63)/INDENT);
+            g.enableScissor(list.x(),list.y(),list.right(),list.bottom());
+            try {
+                for(int i=scroll,end=Math.min(count(),scroll+visibleRows());i<end;i++){
+                    int y=top+(i-scroll)*ROW_HEIGHT, mid=y+ROW_HEIGHT/2;
+                    var row=displayRows.get(i);
+                    var branch=branches.get(i);
+                    boolean current=project!=null&&project.id().equals(row.project);
+                    boolean chosen=current&&row.path.equals(selectedEntry);
+                    boolean over=contains(ctx.mouseX(),ctx.mouseY())&&ctx.mouseY()>=y&&ctx.mouseY()<y+ROW_HEIGHT;
+                    int surface=chosen?selected():over?hover():navigation();
+                    int branchColor=WorkbenchTheme.blend(surface,dim(),.29f);
+                    int highlight=chosen||over?WorkbenchTheme.blend(surface,accent(),.60f):branchColor;
+                    if(chosen||over)g.fill(bounds.x()+2,y,bounds.right()-2,y+ROW_HEIGHT,surface);
+                    if(chosen)g.fill(bounds.x()+2,y+3,bounds.x()+4,y+ROW_HEIGHT-3,accent());
+                    int level=Math.min(row.depth,maxDepth), x=baseX+level*INDENT;
+                    for(int column:branch.continuingColumns())if(column<level-1)
+                        g.fill(baseX+column*INDENT,y,baseX+column*INDENT+1,y+ROW_HEIGHT,branchColor);
+                    if(level>0){
+                        int parent=x-INDENT;
+                        g.fill(parent,y,parent+1,branch.lastSibling()?mid+1:y+ROW_HEIGHT,highlight);
+                        g.fill(parent,mid,x+(row.directory?-3:7),mid+1,highlight);
+                    }
+                    if(branch.expanded()&&level<maxDepth)
+                        g.fill(x,mid+4,x+1,y+ROW_HEIGHT,branchColor);
+                    ViewState state=views.get(row.project);
+                    boolean expanded=row.root?openedProjects.contains(row.project):state!=null&&state.expanded.contains(row.path);
+                    if(row.directory){
+                        WorkbenchPaint.glyph(g,expanded?"tree_down":"tree_right",x-4,y+5,
+                                WorkbenchTheme.readable(dim(),surface,3));
+                        FileIcons.folder(g,x+7,y+5,surface,expanded);
+                    }else FileIcons.file(g,x+7,y+5,surface,row.label);
+
+                    var document=documents.get(new Key(row.project,row.path));
+                    var people=activity!=null&&row.project.equals(sharedId132)?activity.people(row.path):
+                            List.<com.fixmer.genesis.technology.workspace.live122.WorkspaceActivity152.Person>of();
+                    String label=shared132!=null&&row.root&&row.project.equals(sharedId132)
+                            ?shared132.context132().getOrDefault("title",row.label):row.label;
+                    int nameX=x+21;
+                    if(!people.isEmpty()){
+                        int rgb=0xff000000|com.fixmer.genesis.technology.workspace.live122.WorkspaceActivity152.color(people,now);
+                        g.fill(nameX,y+7,nameX+5,y+12,WorkbenchTheme.readable(rgb,surface,3));
+                        nameX+=8;
+                    }
+                    int dirty=document!=null&&document.dirty?7:0;
+                    int available=Math.max(0,bounds.right()-nameX-5-dirty);
+                    var shown=com.fixmer.mared.gui2.framework.render.TextUtils.ellipsize(font,label,available);
+                    g.drawString(font,shown,nameX,y+5,WorkbenchTheme.readable(chosen||row.root?text():dim(),surface,4.5),false);
+                    if(dirty>0&&available>0)g.fill(bounds.right()-9,y+7,bounds.right()-6,y+10,WorkbenchTheme.readable(warn(),surface,3));
+                    if(over){
+                        hoverRow=row;
+                        if(!people.isEmpty()&&ctx.mouseX()>=x+19&&ctx.mouseX()<nameX)
+                            hint=people.stream().map(person->person.label()+" · "+person.tool()).toList();
+                        else if(!shown.equals(label))
+                            hint=List.of(row.path.isEmpty()?label:row.path);
+                    }
+                }
+            } finally {g.disableScissor();}
+            if(!Objects.equals(hinted,hoverRow)){hinted=hoverRow;hoverSince=now;}
+            if(!hint.isEmpty()&&now-hoverSince>=300_000_000L)
+                WorkbenchPaint.hint(g,font,list,hint,ctx.mouseX(),ctx.mouseY());
         }
         private void select(ExplorerRow row,boolean toggle,int button,int x,int y){
             if(pending!=null||disposed)return;Project target=projects.stream().filter(p->p.id().equals(row.project)).findFirst().orElse(null);if(target==null)return;
@@ -1669,15 +2376,23 @@ public final class ScriptProjectEditor extends MaredComponent implements Disposa
             Runnable done=()->{selectedEntry=row.path;view.selectedFolder=row.directory?row.path:RepositoryPath.parent(row.path);
                 if(row.root){if(rootOpen)openedProjects.add(row.project);else openedProjects.remove(row.project);rebuild();}
                 else if(row.directory){if(button==0){if(!view.expanded.remove(row.path))view.expanded.add(row.path);rebuild();}}
-                else if(button==0){if(com.fixmer.genesis.technology.scripts.GradleProjectImport.editable(row.path))open(row.path);else{active=null;editor.attachDocument(null,null,null);editor.setEditable(false);message=tr("binary_file")+" · "+row.path;}}
+                else if(button==0){if(com.fixmer.genesis.technology.scripts.GradleProjectImport.editable(row.path))open(row.path);else if(pngSelected())previewTexture();else{active=null;editor.attachDocument(null,null,null);editor.setEditable(false);message=tr("binary_file")+" · "+row.path;}}
                 ensureVisible(position(row.project,row.path));if(button==1)fileMenu(x,y);
             };
             if(project!=null&&project.id().equals(row.project)){done.run();return;}
             if(shared132!=null&&target.id().equals(sharedId132)){applyShared132();done.run();return;}submit(()->projectFiles(target),result->{applyProjectFiles((ProjectFiles)result);done.run();});
         }
         @Override public boolean mouseClicked(double x,double y,int button){
-            if(!contains(x,y))return false;requestFocus();if(y<bounds.y()+3||y>=bounds.bottom()-15)return true;clampScroll();int position=(int)Math.floor((y-bounds.y()-3)/ROW_HEIGHT)+scroll;
-            if(position>0&&position<=displayRows.size()){var row=displayRows.get(position-1);select(row,row.root&&x<bounds.x()+22,button,(int)x,(int)y);}
+            if(!contains(x,y))return false;requestFocus();
+            if(y<bounds.y()+ADDRESS_HEIGHT){
+                if(button==0){
+                    if(upButton.contains(x,y)&&!view.selectedFolder.isEmpty())goToFolder(RepositoryPath.parent(view.selectedFolder));
+                    else for(var link:addressLinks)if(link.bounds().contains(x,y)){goToFolder(link.folder());break;}
+                }
+                return true;
+            }
+            clampScroll();int position=(int)Math.floor((y-bounds.y()-ADDRESS_HEIGHT)/ROW_HEIGHT)+scroll;
+            if(position>=0&&position<Math.min(displayRows.size(),scroll+visibleRows())){var row=displayRows.get(position);select(row,row.root&&x<bounds.x()+22,button,(int)x,(int)y);}
             else if(button==1&&project!=null&&pending==null&&!disposed){selectedEntry="";view.selectedFolder="";fileMenu((int)x,(int)y);}
             return true;
         }
@@ -1686,7 +2401,8 @@ public final class ScriptProjectEditor extends MaredComponent implements Disposa
         @Override public boolean keyPressed(int key,int scan,int mods){
             if(!isFocused()||!canBrowseFiles())return false;
             int index=-1;for(int i=0;i<rows.size();i++)if(rows.get(i).path().equals(selectedEntry))index=i;
-            if(key==264||key==265){int current=position(project.id(),selectedEntry)-1;int next=Math.max(0,Math.min(displayRows.size()-1,current+(key==264?1:-1)));if(!displayRows.isEmpty())select(displayRows.get(next),false,2,0,0);return true;}
+            if(key==259||(mods&4)!=0&&key==265){if(!view.selectedFolder.isEmpty())goToFolder(RepositoryPath.parent(view.selectedFolder));return true;}
+            if(key==264||key==265){int current=position(project.id(),selectedEntry);int next=Math.max(0,Math.min(displayRows.size()-1,current+(key==264?1:-1)));if(!displayRows.isEmpty())select(displayRows.get(next),false,2,0,0);return true;}
             if((mods&2)!=0&&(key==67||key==86)){if(key==67)copySelected();else pasteEntry();return true;}
             if(key==291){renameSelected();return true;}if(key==261){deleteSelected();return true;}
             if(key==263){if(index<0){openedProjects.remove(project.id());rebuild();}if(index>=0){var row=rows.get(index);if(row.directory()&&view.expanded.remove(row.path()))rebuild();else{String parent=RepositoryPath.parent(row.path());int next=-1;for(int i=0;i<rows.size();i++)if(rows.get(i).path().equals(parent))next=i;selectRow(next);}}return true;}

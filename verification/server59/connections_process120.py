@@ -33,7 +33,7 @@ def main():
       for name in source.namelist():
        if name.startswith('com/fixmer/genesis/technology/') and name.endswith('.class') and name not in z.namelist():z.writestr(name,source.read(name))
   return target
- for mode in ('renew','renew-busy','renew-unpublished','renew-resume','crash','world-crash'):
+ for mode in ('renew','renew-busy','renew-unpublished','renew-resume','renew-restart','crash','world-crash'):
   with tempfile.TemporaryDirectory(prefix='Genesis folder118 ') as tmp:
    base=Path(tmp);server=base/'server';server.mkdir();(server/'mods').mkdir();(server/'world').mkdir();(server/'world/level.dat').write_bytes(b'world remains in exactly this directory');(server/'server.properties').write_text('level-name=world\nserver-port=25565\nserver-ip=\nonline-mode=false\n');root=root_for(server);root.mkdir(parents=True);key=b'k'*32;(root/'owner74.key').write_bytes(key);app=base/'app';app.mkdir();archive_core(app)
    c=dict(argv=['game-is-a-fixture'],java=str(Path(a.java).resolve()),neoforge='21.1.264',minecraft='1.21.1',level='world',port='25565',bind='',auth='false')
@@ -61,7 +61,7 @@ def main():
    with patch('first58.inplace104.config',return_value=c),patch('first58.inplace104.old.stopped_world',side_effect=lambda *args:contextlib.nullcontext()):
     o=Owner104(server,app,Path(a.java),factory);o.rollout118=initialize(o);f=o.rollout118
     try:
-     call('setup-baseline120' if mode in {'renew','renew-busy','renew-resume'} else 'setup',base);o.generation=0;o.start_game();ok(starts==[1]);ok(settings118(root,key)['profile']==str(server));old=(server/'mods/demo.jar').read_bytes();world=(server/'world/level.dat').read_bytes()
+     call('setup-baseline120' if mode in {'renew','renew-busy','renew-resume','renew-restart'} else 'setup',base);o.generation=0;o.start_game();ok(starts==[1]);ok(settings118(root,key)['profile']==str(server));old=(server/'mods/demo.jar').read_bytes();world=(server/'world/level.dat').read_bytes()
      f.stage('r1',True);ok(read(root/'publication75',key)['label']=='r1')
      tls={k:'' for k in https78.FIELDS};tls.update(schema='78',run=o.run,revision=str(uuid.uuid4()),enabled='true',public=str(root/'releases/r1/public'),cert=str(base/'cert'),key=str(base/'private'),bind='127.0.0.1',port='8443',endpoint='https://localhost:8443/',expires=str(int(time.time()*1000)+3600000));tls.update({k:'a'*64 for k in ('certSha','keySha','publicSeal','fingerprint')});write(root/'https78.cfg',key,tls);write(root/'https78.status',key,dict(schema='78',run=o.run,at=str(int(time.time()*1000)),state='RUNNING_TLS',code='',revision=tls['revision'],endpoint=tls['endpoint'],fingerprint=tls['fingerprint']))
      if mode.startswith('renew'):
@@ -69,18 +69,32 @@ def main():
       save(root,True,3600,60);request(root,'RENEW');service=f.services120
       if mode=='renew-busy':
        f.pending={'fixture':'busy'};service.tick();ok(service.state=='WAITING_UPDATE');f.pending=None;service.next=0
-      if mode=='renew-resume':
+      if mode in {'renew-resume','renew-restart'}:
        complete=service.complete
        with patch.object(service,'complete',side_effect=OSError('interruption after signed authoring')):service.tick()
        ok(service.tx()['phase']=='AUTHORING');ok(read(root/'publication75',key)['label']=='r1');service.next=0
+      if mode=='renew-restart':
+       old_run=o.run
+       o.stop_game()
+       f.close()
+       o=Owner104(server,app,Path(a.java),factory);o.rollout118=initialize(o);f=o.rollout118
+       service=f.services120
+       ok(o.run!=old_run and service.tx()['run']==old_run)
+       o.start_game()
       service.tick()
+      if mode=='renew-restart':
+       assert not service.code, (service.state,service.code)
       if mode=='renew-unpublished':ok(service.code=='RENEWAL85_UNAPPLIED_RELEASE');ok(read(root/'publication75',key)['label']=='r1')
       else:
        selected=read(root/'publication75',key);ok(selected['label'].startswith('renew-'));ok(service.tx()['phase']=='DONE');ok(service.state=='RENEWED');ok((root/'releases'/selected['label']).is_dir());ok(len(list((root/'releases').iterdir()))==2)
-      ok((server/'mods/demo.jar').read_bytes()==old);ok((server/'world/level.dat').read_bytes()==world);ok(starts==[1]);continue
+      ok((server/'mods/demo.jar').read_bytes()==old);ok((server/'world/level.dat').read_bytes()==world)
+      ok(starts==([1,1] if mode=='renew-restart' else [1]));continue
      # The game/save fixtures do not own a real HTTPS port. Transport has its own TLS regression.
-     def probe_fixture(project,java,action,endpoint,publisher):
-      assert action=='probe'
+     def probe_fixture(project,java,action,endpoint,publisher,bind,fingerprint):
+      assert action=='probe-owner'
+      assert endpoint==tls['endpoint']
+      assert bind==tls['bind']
+      assert fingerprint==tls['fingerprint']
       info=https78.public_info(project,java,root/'releases/r2/public')
       return dict(release=info['release'],signer=sha(publisher,256),archive=info['archive'][7:-4])
      with patch.object(https78,'java_check',side_effect=probe_fixture):
@@ -105,9 +119,10 @@ def main():
       ok(not f.activate());ok(o.all_exited());f.close()
       recovered=Owner104(server,app,Path(a.java),factory);recovered.rollout118=initialize(recovered)
       try:
-       recovered.run_loop();ok(recovered.phase=='RECOVERY_REQUIRED');ok(starts==[1]);ok((server/'mods/demo.jar').read_bytes()==old)
-       from first58.folder118 import recover118
-       recover118(app,server,a.java);ok(read(root/'rollout118',key)['phase']=='CLOSED');ok(read(root/'publication75',key)['label']=='r1');ok(not (root/'prepared74').exists())
+       recovered.bootstrap=lambda:None
+       ok(recovered.start_initial_game());ok(recovered.phase=='RUNNING');ok(starts==[1,1]);ok((server/'mods/demo.jar').read_bytes()==old)
+       ok(read(root/'rollout118',key)['phase']=='RESTORED');ok(read(root/'publication75',key)['label']=='r1');ok(not (root/'prepared74').exists())
+       recovered.stop_game()
       finally:recovered.rollout118.close()
       continue
      errors=[]

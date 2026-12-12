@@ -32,8 +32,17 @@ public final class RemoteConsentPayloads72 {
         };
         @Override public Type<? extends CustomPacketPayload> type(){return TYPE;}
     }
+    public record DeviceAnswer(Choice choice,String proof) implements CustomPacketPayload {
+        public static final Type<DeviceAnswer> TYPE=new Type<>(ResourceLocation.fromNamespaceAndPath(Mared.MOD_ID,"remote_device_answer"));
+        public static final StreamCodec<FriendlyByteBuf,DeviceAnswer> CODEC=new StreamCodec<>(){
+            public DeviceAnswer decode(FriendlyByteBuf b){return new DeviceAnswer(Answer.CODEC.decode(b).choice(),b.readUtf(128));}
+            public void encode(FriendlyByteBuf b,DeviceAnswer answer){Answer.CODEC.encode(b,new Answer(answer.choice()));b.writeUtf(answer.proof(),128);}
+        };
+        @Override public Type<? extends CustomPacketPayload> type(){return TYPE;}
+    }
     @SubscribeEvent public static void register(RegisterPayloadHandlersEvent event){
         var r=event.registrar("72").optional();r.playToClient(Offer.TYPE,Offer.CODEC,(p,c)->clientSink.accept(p));
         r.playToServer(Answer.TYPE,Answer.CODEC,(p,c)->{if(c.player() instanceof ServerPlayer player)RemoteConsentServer72.choose(player,p.choice());});
+        r.playToServer(DeviceAnswer.TYPE,DeviceAnswer.CODEC,(p,c)->{if(c.player() instanceof ServerPlayer player)RemoteConsentServer72.choose(player,p.choice(),p.proof());});
     }
 }

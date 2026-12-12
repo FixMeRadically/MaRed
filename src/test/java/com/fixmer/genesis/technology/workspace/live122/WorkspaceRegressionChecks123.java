@@ -3,8 +3,11 @@ package com.fixmer.genesis.technology.workspace.live122;
 import com.fixmer.genesis.technology.workspace.collaboration121.*;
 import com.fixmer.mared.gui2.framework.components.editor.*;
 import java.nio.file.*;
+import java.time.Duration;
 import java.util.*;
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
 import static com.fixmer.genesis.technology.workspace.collaboration121.WorkspacePolicy121.*;
 
 /** Production recovery/retry/authorization code, real journals and export directories. */
@@ -65,6 +68,156 @@ public final class WorkspaceRegressionChecks123 {
         updated.apply(updated.replace(PEER,0,updated.visibleIds().size(),"new file"));
         var current=WorkspaceReplica122.recover(DEV,clean,oldEpoch,updated.snapshot());
         check(!current.stale());check(current.target().equals("new file"));
+        var cleanReplacement = WorkspaceReplica122.recover(DEV, clean, currentEpoch, replacement.snapshot());
+        check(!cleanReplacement.stale());
+        check(cleanReplacement.epoch().equals(currentEpoch));
+        check(cleanReplacement.target().equals("new file"));
+    }
+
+    private static void recoverAfterLostReply(Path root) throws Exception {
+        String path = "src/Main.java";
+        try (var hub = new WorkspaceHub122(root.resolve("mixed-hub"));
+             var drafts = new WorkspaceDraftIO(root.resolve("mixed-drafts"))) {
+            String project = call(hub, OWNER, "CREATE", "", Map.of("text", "Mixed draft")).get("project");
+            call(hub, OWNER, "MEMBER", project, Map.of("target", DEV.toString(), "role", "DEVELOPER",
+                    "prefix", "", "deny", "", "hidden", "", "rev", rev(hub, project)));
+            call(hub, OWNER, "NEW", project, Map.of("path", path, "rev", rev(hub, project)));
+            var opened = call(hub, DEV, "OPEN", project, Map.of("path", path));
+            var local = new WorkspaceReplica122(DEV, WorkspaceCodec122.document(opened.get("document")));
+            grant(local, opened);
+            check(local.prepare("local"));
+            var first = local.first();
+            var key = new WorkspaceDraftIO.Key(DEV, opened.get("store"), UUID.fromString(project), path);
+            String target = "local λ";
+            drafts.stage(key, opened.get("epoch"), local.snapshotCheckpoint(target)).get(10, TimeUnit.SECONDS);
+            commitEdit(hub, DEV, project, path, first);
+
+            var peerOpen = call(hub, OWNER, "OPEN", project, Map.of("path", path));
+            var peer = new WorkspaceReplica122(OWNER, WorkspaceCodec122.document(peerOpen.get("document")));
+            grant(peer, peerOpen);
+            check(peer.prepare("local + peer 😀"));
+            commitEdit(hub, OWNER, project, path, peer.first());
+
+            var reopened = call(hub, DEV, "OPEN", project, Map.of("path", path));
+            var loaded = drafts.open(key, reopened.get("epoch"), reopened.get("document"), false).get(10, TimeUnit.SECONDS);
+            check(loaded.cacheError() == null && !loaded.recovery().stale());
+            var recovered = loaded.recovery().replica();
+            check(loaded.serverText().equals("local + peer 😀"));
+            check(loaded.recovery().target().equals(target));
+            check(recovered.text().equals("local") && recovered.first().equals(first));
+            grant(recovered, reopened);
+            check(recovered.prepare(loaded.recovery().target()));
+
+            String beforeRetry = rev(hub, project);
+            while (recovered.pending()) {
+                var edit = recovered.first();
+                var result = commitEdit(hub, DEV, project, path, edit);
+                if (edit.equals(first)) check(rev(hub, project).equals(beforeRetry));
+                recovered.acknowledge(edit.request(), WorkspaceCodec122.document(result.get("document")));
+            }
+            check(recovered.text().equals("local + peer 😀 λ"));
+            var synced = call(hub, OWNER, "SYNC", project, Map.of("path", path));
+            check(new CollaborativeDocument121(WorkspaceCodec122.document(synced.get("document"))).text().equals(recovered.text()));
+        }
+    }
+
+    private static void grant(WorkspaceReplica122 replica, Map<String,String> grant) {
+        replica.grant(grant.get("lease"), Long.parseLong(grant.get("first")), Long.parseLong(grant.get("last")));
+    }
+
+    private static Map<String,String> commitEdit(WorkspaceHub122 hub, UUID actor, String project,
+                                                 String path, WorkspaceReplica122.Pending edit) throws Exception {
+        return hub.execute(actor, true, "Player", Map.of("op", "EDIT", "project", project,
+                "path", path, "request", edit.request().toString(), "batch", edit.batch(), "lease", edit.lease()));
+    }
+
+    private static void orderedDraftWrites(Path root) throws Exception {
+        var gate = new CountDownLatch(1);
+        var cache = root.resolve("ordered-drafts");
+        var key = new WorkspaceDraftIO.Key(DEV, "a".repeat(64), OWNER, "src/A.java");
+        var other = new WorkspaceDraftIO.Key(PEER, key.store(), key.project(), key.path());
+        String epoch = UUID.randomUUID().toString();
+        var empty = new CollaborativeDocument121().snapshot();
+        String document = WorkspaceCodec122.document(empty);
+        var replica = new WorkspaceReplica122(DEV, empty);
+        replica.grant("lease", 1, 512);
+        check(replica.prepare("queued"));
+        var first = replica.first();
+
+        try (var io = new WorkspaceDraftIO(cache, work -> new Thread(() -> {
+            try { gate.await(); }
+            catch (InterruptedException stopped) { Thread.currentThread().interrupt(); return; }
+            work.run();
+        }))) {
+            try {
+                var automatic = io.save(key, epoch, replica.snapshotCheckpoint("queued A"));
+                boolean coalesced = true;
+                for (int i = 0; i < 128; i++) {
+                    coalesced &= io.save(key, epoch, replica.snapshotCheckpoint("queued " + i)) == automatic;
+                }
+                check(coalesced);
+                var staged = io.stage(key, epoch, replica.snapshotCheckpoint("queued exact"));
+                check(staged == automatic && !staged.isDone());
+                var stagedRead = io.open(key, epoch, document, false);
+
+                check(replica.prepare("queued and changed"));
+                var latest = io.save(key, epoch, replica.snapshotCheckpoint("queued and changed again"));
+                check(latest != staged);
+                var latestRead = io.open(key, epoch, document, false);
+                var otherRead = io.open(other, epoch, document, false);
+                var cancelledKey = new WorkspaceDraftIO.Key(DEV, key.store(), key.project(), "src/B.java");
+                var cancelled = io.save(cancelledKey, epoch, replica.snapshotCheckpoint("cancelled autosave"));
+                check(cancelled.cancel(false));
+                var replacement = io.stage(cancelledKey, epoch, replica.snapshotCheckpoint("exact after cancellation"));
+                check(!replacement.isDone());
+                var replacementRead = io.open(cancelledKey, epoch, document, false);
+                io.close();
+                gate.countDown();
+
+                var exact = stagedRead.get(10, TimeUnit.SECONDS).recovery();
+                check(exact.target().equals("queued exact"));
+                check(exact.replica().first().equals(first) && exact.replica().pendingCount130() == 1);
+                var newest = latestRead.get(10, TimeUnit.SECONDS).recovery();
+                check(newest.target().equals("queued and changed again") && newest.replica().pendingCount130() == 2);
+                check(otherRead.get(10, TimeUnit.SECONDS).recovery().target().isEmpty());
+                replacement.get(10, TimeUnit.SECONDS);
+                check(replacementRead.get(10, TimeUnit.SECONDS).recovery().target().equals("exact after cancellation"));
+                check(io.awaitTermination(Duration.ofSeconds(10)));
+                check(io.stage(key, epoch, replica.snapshotCheckpoint("closed")).isCompletedExceptionally());
+            } finally {
+                gate.countDown();
+            }
+        }
+        try (var io = new WorkspaceDraftIO(cache)) {
+            var reopened = io.open(key, epoch, document, false).get(10, TimeUnit.SECONDS);
+            check(reopened.recovery().target().equals("queued and changed again"));
+        }
+        String fileName = WorkspaceRelease121.sha(key.path().getBytes(java.nio.charset.StandardCharsets.UTF_8)) + ".draft122";
+        Path draftFile;
+        try (var files = Files.walk(cache)) {
+            draftFile = files.filter(path -> path.getFileName().toString().equals(fileName)).findFirst().orElseThrow();
+        }
+        byte[] corrupt = {0, 1, 2, 3};
+        Files.write(draftFile, corrupt);
+        try (var io = new WorkspaceDraftIO(cache)) {
+            var broken = io.open(key, epoch, document, false).get(10, TimeUnit.SECONDS);
+            check(broken.cacheError() instanceof java.io.IOException && broken.recovery().target().isEmpty());
+            check(Arrays.equals(Files.readAllBytes(draftFile), corrupt));
+        }
+
+        // A failing write leaves the exact staging future failed. A healthy cache can accept a retry.
+        Path blocked = Files.createFile(root.resolve("blocked-drafts"));
+        try (var io = new WorkspaceDraftIO(blocked)) {
+            try {
+                io.stage(key, epoch, replica.snapshotCheckpoint("retry")).get(10, TimeUnit.SECONDS);
+                throw new AssertionError("A failed disk write cannot release an edit");
+            } catch (ExecutionException failure) {
+                check(failure.getCause() instanceof java.io.IOException);
+            }
+            Files.delete(blocked);
+            io.stage(key, epoch, replica.snapshotCheckpoint("retry")).get(10, TimeUnit.SECONDS);
+            check(io.open(key, epoch, document, false).get(10, TimeUnit.SECONDS).recovery().target().equals("retry"));
+        }
     }
     private static void hub(Path root)throws Exception {
         try(var hub=new WorkspaceHub122(root.resolve("hub"))) {
@@ -125,7 +278,7 @@ public final class WorkspaceRegressionChecks123 {
     }
     public static void main(String[] args)throws Exception {
         requests();readOnly();Path root=Files.createTempDirectory("Genesis regression123 ");
-        try { recovery(root);hub(root); }
+        try { recovery(root);recoverAfterLostReply(root);orderedDraftWrites(root);hub(root); }
         finally { try(var walk=Files.walk(root)){for(Path p:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);} }
         System.out.println("Regression123 passed: "+checks+"; actual retry/recovery/ACL/split-sync/export/readonly code; no Minecraft render acceptance.");
     }

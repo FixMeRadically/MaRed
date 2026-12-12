@@ -48,12 +48,8 @@ def first(project,root,client,server,label,ttl,game,endpoint,ticket=None):
  client=safe(client);server=safe(server)
  for folder in (client,server):
   if root/'generations'==folder or root/'generations' in folder.parents:raise ValueError('PUBLICATION79_LIVE_SOURCE')
- try:host,port=game.rsplit(':',1)
- except ValueError:raise ValueError('PUBLICATION83_ADDRESS') from None
- if port!=str(s['port']):raise ValueError('PUBLICATION83_ADDRESS')
- if s['auth']=='false':
-  import urllib.parse
-  if host not in {'localhost','127.0.0.1','[::1]'} or urllib.parse.urlsplit(endpoint).hostname not in {'localhost','127.0.0.1','::1'}:raise ValueError('PUBLICATION83_OFFLINE_LOOPBACK')
+ if not base.published_port_matches(s,game):raise ValueError('PUBLICATION83_ADDRESS')
+ if base.legacy_local_only(s) and not base.local_routes(game,endpoint):raise ValueError('PUBLICATION83_OFFLINE_LOOPBACK')
  args=['author' if ticket else 'preview',root/'publisher73',root/'releases',client,server,label,ttl,game,endpoint,s['minecraft'],s['neoforge']]
  if ticket:args.append(ticket)
  result=call(project,root,*args)

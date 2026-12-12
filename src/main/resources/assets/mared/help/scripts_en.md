@@ -1,10 +1,14 @@
-@@ start|Start|Scripts workbench 0.5.0|Current project, server and deployment workflows.|0.5.0 start server apply help
-Scripts uses the standard project editor. Genesis selects directions; the sidebar selects sections. Servers has a separate folder context and real configuration pages. Applying a project prepares a release automatically. Commands belongs to Maps.
+@@ start|Start|MaRed 0.5.1 workbench|Editor, Explorer and server workflows.|genesis workspace editor help start server
+Choose a direction in Genesis. Sections and Explorer are on the left, open files are in the center, and Output is at the bottom. Press Ctrl+P to find a file and Ctrl+Shift+P to find an action. F1 opens this handbook. Press it again to return to the pane you were using.
 
-=> creation145|Directions
-=> server156|Server folder
-=> configs156|Configuration editing
-=> apply156|Apply and launch
+::: editor|Document tab, path and current line
+=> files|Explorer and files
+=> editor|Editor and shortcuts
+=> genesis051|Genesis scene controls
+=> permissions051|Workspace devices and permissions
+=> server156|Choose the server folder
+=> configs156|Server and mod settings
+=> apply156|Apply a project to the server
 
 @@ first-run|Getting started|Your first Java program|A complete route from a project to output in the logs.|hello main println first run java
 ::: tutorial|First Java run
@@ -31,6 +35,10 @@ Compiler unavailable means the client needs a complete JDK. Main class errors re
 @@ projects|Projects|Ordinary folders and explorer|Opening a folder links it in place.|133 projects
 Open folder uses the actual directory, without copying it into an archive or another workspace. File operations affect that directory. The explorer shows folder/file icons, indentation, selection and path tooltips. F2 renames, Delete moves entries to project trash, Ctrl+C / Ctrl+V copy within the project. Save dirty files before file operations. In the folder picker single-click selects, double-click or Enter opens, Ctrl+Enter confirms, Ctrl+L enters a path, Backspace goes up. Back/forward and new-folder controls are available. At a filesystem root, Up lists drives. ZIP transfer is an explicit separate action.
 @@ files|Projects|Files and folders|Create, rename, copy, delete and restore entries.|file folder rename delete restore copy paste
+
+::: explorer|An expanded branch and its selected file
+Click a file in the tree to open it. Use the up control or Alt+Up to select the parent folder. Click a part of the path to jump to it. Hover over a clipped label to read it inside Explorer. In the file picker, Ctrl+L edits the address and Ctrl+F filters the current folder.
+
 ## Search and keyboard
 The centered editable search field sits below menus and Run. Click the field and start typing. Five modes and matching files/results appear below the same field. Clicking a mode or pressing Tab changes the mode while retaining your query. Arrows select results, Enter opens, Esc closes.
 
@@ -78,6 +86,10 @@ The bottom log panel offers the same search, filters, text selection, copy, clea
 Click logs to focus them. Ctrl+F searches logs, Ctrl+A selects visible entries and Ctrl+C copies selected text or all visible entries. When the log search field has focus, those keys edit that field. Esc closes log search/filter UI. The compact header uses E (export), X (clear), C (copy), / (search), F (filters). Long lines are clipped to the viewport visually; copying/export preserves stored text. History is bounded by the configured capacity, and runner output remains bounded independently.
 
 @@ editor|Editor|Workspace and navigation|Panels, document tabs, focus and visual settings.|workspace editor panels resize search undo settings
+
+::: editor|An open document and the highlighted current line
+The arrows beside the tabs scroll through open documents. The path is shown below the tabs. A dot marks unsaved edits, and Ctrl+S saves the file. Custom colors includes the editor surface and the folder and file icons.
+
 ## Panels and context
 The Logic rail and project explorer are on the left, code in the center, logs at the bottom, and Help in a separate window or right panel. Drag dividers to allocate space; collapsing a panel does not delete its content. Compact widths can move menus into overflow.
 
@@ -543,11 +555,11 @@ Apply server JAR only is shown for a supported connected server and permissions.
 @@ devices153|Server|Offline server administration|Device trust without mandatory online-mode.|153 offline online-mode device Maop trust key
 ## Device verification
 The management panel and remote JAR test no longer require online-mode=true. In offline mode, MaRed creates a local key for this server address and player name. Different addresses/accounts use separate keys. The private key never enters network fields.
-The Server section shows state, role and fingerprint. Use Copy device trust command, verify the fingerprint, and run maop trust PLAYER FINGERPRINT in the real console of that server. Trust does not grant a role: grant the appropriate role separately, for example maop PLAYER maintainer. Revoke with maop untrust PLAYER FINGERPRINT. Vanilla OP, RCON and execute-as cannot grant device trust.
-Update clients, server MaRed and the running controller to 153. Offline administration stays disabled with an old controller. A different address or player name may require another approval. Keys are stored in config/mared/devices153 and must not be shared.
+Players can copy the device command from Server Permissions. The owner can paste it using Approve device from clipboard in the selected server folder's Permissions page. Confirm the player name and fingerprint. The server console also accepts maop trust PLAYER FINGERPRINT and maop untrust PLAYER FINGERPRINT. Management roles are assigned separately with maop PLAYER ROLE.
+Update MaRed on the server and clients, then restart the controller. Changing a manually entered address or player name may require another approval. Device keys are stored in config/mared/devices153 within the client profile.
 ## Signed operations
 Offline panel operations and JAR application requests bind signatures to the connection, exact fields, request ID and counter. A duplicate obtains the original result; an evicted result is not blindly executed again. Applying also binds the chosen artifact hash, confirmed target and generation. The controller rechecks current device trust and role.
-Use panel controls. Legacy unsigned player chat administration is not the offline route; the real console remains available. The older client reinstall/restart publication pipeline retains its ONLINE/LOCAL_OFFLINE modes and is not migrated to the new device scheme yet.
+Set the game and HTTPS addresses in Connection and distribution. Preparing the next release updates the signed distribution addresses. Connected players with trusted devices can accept the release. MaRed checks the device when it reconnects after installation. New players can prepare a connection while the server offers its ready release.
 Signatures protect MaRed actions; they do not encrypt all offline Minecraft traffic or replace player identity in every other Minecraft subsystem.
 
 @@ remote154|Build|Contextual launch actions|Show applicable actions.|0.5.0 156 server apply configuration
@@ -566,7 +578,7 @@ Choose an installed folder with server.properties. The remembered folder scopes 
 Mod configurations scan config, defaultconfigs and the selected world serverconfig. Groups use folder/filename prefixes rather than claiming perfect modId mapping. Voicechat remains here and is not duplicated as a Minecraft setting. Server settings discover server.properties and access lists. Simple properties/INI/CFG/TOML and JSON scalars use parameter lists; booleans toggle on click. Complex YAML, JSON arrays and multiline TOML use the raw file editor. Unsaved edits persist as file-bound drafts when leaving the screen. Saves compare the original hash and create a backup; symlinks and scope escapes are refused. Full third-party configuration schema validation is not claimed.
 
 @@ apply156|Build|Apply and launch|Automatic publication for a locally managed server.|0.5.0 156 server apply configuration
-Select the managed server folder and configure reachable endpoint addresses if needed. Leave both PEM fields blank for automatic certificate generation. Preparation starts the managed server automatically if it is stopped. Save the project and Apply to selected server: Gradle build, verified snapshot, automatic release label, complete initial side sets and signed successor are prepared. If multiple mod artifacts exist, choose the correct JAR. The remembered project side can be client, server or both. Launch connects the owner to the ready server if necessary and authorizes the existing participant offer and commits only after accepting participants prepare. Then the existing controller handles save/stop/install/restart/readiness. Uncertain commits are not blindly replayed. Job receipts live under automatic156. This full client/server automation is owner-local; remote-only JAR application and legacy offline client rollout retain their documented limits.
+Select the managed server folder and set the network addresses once. Click Apply to selected server. MaRed builds the project, signs the release and hands it to the controller. Choose the artifact when the build yields several mod JARs. An empty server keeps serving the current release while waiting for players. Players choose whether to install. The controller saves the world, restarts and admits the players who are ready. The deployment screen shows progress and offers cancellation while the server is waiting.
 
 For gradlew runClient/IDE, the client input uses the packaged MaRed JAR and standalone JARs reported by the NeoForge loaded-mod list. An empty run/mods is allowed. Build MaRed itself with gradlew jar first. Other development mods backed only by class directories or virtual nested paths require standalone packaging. Temporary input does not install files into the active run/mods. Authoring from IDE does not add automatic installation or restart of the IDE/Gradle session; use a normal managed client to validate client rollout.
 
@@ -575,3 +587,16 @@ HTTPS 159: MaRed generates a private publisher-rooted certificate and server key
 @@ changes156|Version|Changes in 0.5.0|Server context, automatic publication and semantic icons.|0.5.0 156 server apply configuration
 MaRed is now 0.5.0. Minecraft, NeoForge and core compatibility versions are unchanged. Server pages edit real scoped files, per-release staging and labels are automatic, icons distinguish sections, and Scripts/Commands help includes the current server workflow. Passing a build does not prove arbitrary mod compatibility or native lifecycle acceptance.
 
+@@ genesis051|Navigation|Genesis scene|Choose a direction and move around the orbit.|3d genesis camera mouse zoom reset
+::: genesis|Genesis overview
+Click an object or its entry on the left to open that direction. Hold the left mouse button and drag. The near side of the orbit follows the mouse. Use the wheel to zoom and Home to restore the default view. F4 brings you to the workbench. Tab or the arrow keys move focus, and Enter opens the focused entry.
+
+=> start|Return to the workbench
+
+@@ permissions051|Server|Approve devices and grant roles|Where players copy requests and where the owner grants roles.|offline uuid maop rights permissions device trust workspace lan
+::: permissions|Owner permissions panel
+In offline mode, join the server and open Workspace → Server permissions. Wait for the device check, then copy the approval request and send it to the owner. A server that verifies Minecraft accounts uses the player's UUID.
+
+The owner opens Servers → Permissions → Manage server folder, checks the selected folder and selects Approve device from clipboard. A LAN host can choose Current world. The player's UUID appears in the role field after approval. Grant the Workspace role to let the player create shared Workspaces. Joining an existing room requires an invitation from its author.
+
+=> server156|Choose and start the server folder

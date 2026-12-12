@@ -5,7 +5,8 @@ import java.nio.file.*;import java.util.*;
 /** Main server workflow. Internal generations/keys/releases belong in advanced tools. */
 public final class SimpleServerScreen103 extends MaredScreen {
  private final Screen previous;private boolean local,layoutConfigured;private EditBox source;private Button main,stop,update,journal;private int left,w,body,scroll,maxScroll;private String lastAction="";private long submitted;private String oldGeneration="";
- public SimpleServerScreen103(Screen previous){super(tr("title"));this.previous=previous;local=!DedicatedPanelService75.hasRemote();}
+ public SimpleServerScreen103(Screen previous){this(previous,!DedicatedPanelService75.hasRemote());}
+ public SimpleServerScreen103(Screen previous,boolean local){super(tr("title"));this.previous=previous;this.local=local;}
  private static Component tr(String key,Object...args){return Component.translatable("mared.server103."+key,args);}
  private String pref(String k){return SimpleServerService103.pref(k);}
  private boolean configured(){return !pref("root").isBlank();}
@@ -32,7 +33,7 @@ public final class SimpleServerScreen103 extends MaredScreen {
   if(!local)return;
   if(SimpleServerService103.state().equals("LAUNCHER")){net.minecraft.Util.getPlatform().openFile(Path.of(pref("root")).toFile());return;}
   if(!configured()){if(source!=null&&!source.getValue().isBlank())SimpleServerService103.setup(source.getValue().trim());return;}
-  if(Set.of("STOPPED_SAVED","STOP_NOT_CONFIRMED","FAILED","OWNER_UNAVAILABLE").contains(s.getOrDefault("phase",""))){minecraft.setScreen(new RecoveryScreen77(this,pref("root"),created->{var p=DedicatedPanelService75.preferences();p.addProperty("root",created);DedicatedPanelService75.save(p);}));return;}
+  if(Set.of("STOPPED_SAVED","STOP_NOT_CONFIRMED","FAILED","OWNER_UNAVAILABLE").contains(s.getOrDefault("phase",""))){minecraft.setScreen(new RecoveryScreen77(this,pref("root"),SimpleServerService103::selectRecovered));return;}
   SimpleServerService103.start();
  }
  private void action(String action){if(busy())return;submitted=System.nanoTime();oldGeneration=state().getOrDefault("generation","");lastAction=action;if(local)DedicatedPanelService75.host("command",pref("root"),action.equals("RESTART")?"restart":"stop","",pref("label").isBlank()?"r1":pref("label"));else DedicatedPanelService75.request(action,"r1");}

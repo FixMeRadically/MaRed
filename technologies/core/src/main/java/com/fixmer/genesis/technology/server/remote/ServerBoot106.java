@@ -31,10 +31,15 @@ public final class ServerBoot106 {
     private static String phaseText(String phase){return switch(phase){case "STARTING","RESTARTING"->"Запускаем сервер…";case "RUNNING"->"Сервер работает.";case "CHECKING"->"Проверяем настройки перезапуска…";case "STOPPING"->"Сохраняем мир и останавливаем сервер…";case "STOPPED"->"Сервер остановлен.";case "WAITING_FOR_STOP"->"Ожидаем завершения сервера.";case "RECOVERY_REQUIRED"->"Нужна проверка восстановления.";default->"Не удалось продолжить запуск. Проверь журнал.";};}
     public static int run(Path server)throws Exception{
         server=FirstLaunchFiles.safe(server);Path app=currentApp(server);
-        if(app==null){ServerAgent106.removeOwnOption(server);System.out.println("[Genesis] MaRed is absent. Its startup option was removed; continuing the normal Minecraft launcher.");return -1;}
-        Path log=ServerApp104.root(server).resolve("logs/console-launch106.log");Files.createDirectories(log.getParent());
+        Path root=ServerApp104.root(server);
+        boolean recovering=ServerOffline107.pendingRecovery(root);
+        if(app==null){
+            if(recovering||Files.exists(root.resolve("review104"),LinkOption.NOFOLLOW_LINKS))throw new IOException("SERVER105_RECOVERY_PENDING");
+            ServerAgent106.removeOwnOption(server);System.out.println("[Genesis] MaRed is absent. Its startup option was removed; continuing the normal Minecraft launcher.");return -1;
+        }
+        Path log=root.resolve("logs/console-launch106.log");Files.createDirectories(log.getParent());
         Path java=Path.of(System.getProperty("java.home"),"bin","java.exe");Process helper=ServerApp104.helper(app,"start",server,java,log);
-        if(!helper.waitFor(60,TimeUnit.SECONDS)){helper.destroy();throw new IOException("SERVER104_HELPER_TIMEOUT");}
+        if(!helper.waitFor(recovering?210:60,TimeUnit.SECONDS)){helper.destroy();throw new IOException("SERVER104_HELPER_TIMEOUT");}
         if(helper.exitValue()!=0){System.err.println(Files.readString(log));throw new IOException("SERVER106_CONTROLLER_START_FAILED");}
         final Path profile=server;Thread hook=new Thread(()->{try{var s=ServerApp104.state(profile);if(Set.of("RUNNING","STARTING","WAITING_FOR_STOP").contains(s.getOrDefault("phase","")))ServerConsole106.submit(profile,"stop");}catch(Exception ignored){}},"genesis-console106-close");Runtime.getRuntime().addShutdownHook(hook);
         var input=new LinkedBlockingQueue<String>(64);Thread reader=new Thread(()->{try{Charset charset=System.console()==null?Charset.defaultCharset():System.console().charset();var lines=new BufferedReader(new InputStreamReader(System.in,charset));for(String line;(line=lines.readLine())!=null;)if(!line.isBlank())input.offer(line);}catch(IOException ignored){}},"genesis-console106-input");reader.setDaemon(true);reader.start();

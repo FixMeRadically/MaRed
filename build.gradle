@@ -11,6 +11,8 @@ tasks.named('wrapper', Wrapper).configure {
 
 version = mod_version
 group = mod_group_id
+evaluationDependsOn(':genesis-core')
+def embeddedCore = project(':genesis-core').tasks.named('jar', Jar)
 
 sourceSets.main.resources {
     srcDir('src/generated/resources')
@@ -96,6 +98,8 @@ publishing {
     publications {
         register('mavenJava', MavenPublication) {
             from components.java
+            artifactId = mod_id
+            artifact(embeddedCore.get()) { classifier = 'core' }
         }
     }
     repositories {
@@ -133,12 +137,40 @@ tasks.register('genesisJarJarMetadata') {
     }
 }
 tasks.named('jar') {
-    dependsOn ':genesis-core:jar', 'genesisJarJarMetadata'
+    dependsOn embeddedCore, 'genesisJarJarMetadata'
     from(genesisMetadata)
-    from(project(':genesis-core').tasks.named('jar')) { into 'META-INF/jarjar' }
+    from(embeddedCore) { into 'META-INF/jarjar' }
     // Also exclude stale outputs left by earlier incremental/resource-cache builds.
     exclude 'mared/commands', 'mared/commands/**'
 }
+
+def modJarForVerification = tasks.named('jar', Jar).flatMap { it.archiveFile }
+def embeddedCoreFile = embeddedCore.flatMap { it.archiveFile }
+tasks.register('verifyEmbeddedGenesis') {
+    dependsOn tasks.named('jar')
+    inputs.files(modJarForVerification, embeddedCoreFile)
+    doLast {
+        def coreFile = embeddedCoreFile.get().asFile
+        new java.util.zip.ZipFile(modJarForVerification.get().asFile).withCloseable { archive ->
+            def entry = archive.getEntry('META-INF/jarjar/metadata.json')
+            if (entry == null) throw new GradleException('Genesis Jar-in-Jar metadata is missing')
+            def metadata = archive.getInputStream(entry).withCloseable { stream ->
+                new groovy.json.JsonSlurper().parse(stream)
+            }
+            def core = metadata.jars.find { it.identifier == [group: 'com.fixmer.genesis', artifact: 'genesis-core'] }
+            if (core == null || core.path != "META-INF/jarjar/${coreFile.name}") {
+                throw new GradleException('The MaRed JAR does not refer to the published Genesis library')
+            }
+            def library = archive.getEntry(core.path)
+            if (library == null) throw new GradleException('The Genesis library is missing from the MaRed JAR')
+            byte[] bundled = archive.getInputStream(library).withCloseable { stream -> stream.bytes }
+            if (!java.util.Arrays.equals(bundled, coreFile.bytes)) {
+                throw new GradleException('The embedded and compile-time libraries differ')
+            }
+        }
+    }
+}
+tasks.named('check') { dependsOn tasks.named('verifyEmbeddedGenesis') }
 
 // Explicit dependency-free regression main, using the compiled mod and real game classpath.
 tasks.register('runtimeIntegrationChecks', JavaExec) {
@@ -179,6 +211,8 @@ tasks.register('compileSupervisorBootstrap', JavaCompile) {
         include 'com/fixmer/genesis/technology/server/firstlaunch/LocalApply67.java'
         include 'com/fixmer/genesis/technology/server/firstlaunch/FirstLaunchSession.java'
         include 'com/fixmer/genesis/technology/server/firstlaunch/FirstLaunchDev62.java'
+        include 'com/fixmer/genesis/technology/editor/EditorLayout.java'
+        include 'com/fixmer/genesis/technology/editor/WorkbenchLayout.java'
     }
     classpath = files()
     destinationDirectory = supervisorClasses
@@ -655,7 +689,7 @@ tasks.named('check') { dependsOn tasks.named('simpleServerChecks103') }
 def serverLauncher104 = tasks.register('serverLauncher104Jar', Jar) {
     dependsOn tasks.named('jar'), genesisServerSetup59, project(':genesis-core').tasks.named('jar')
     archiveFileName = 'Genesis-server.jar'
-    destinationDirectory = layout.buildDirectory.dir('libs')
+    destinationDirectory = layout.buildDirectory.dir('launchers')
     preserveFileTimestamps = false
     reproducibleFileOrder = true
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
@@ -664,31 +698,6 @@ def serverLauncher104 = tasks.register('serverLauncher104Jar', Jar) {
     from(tasks.named('jar', Jar).flatMap { it.archiveFile }) { into 'genesis/server104'; rename { 'mared.jar' } }
     manifest { attributes 'Main-Class': 'com.fixmer.genesis.technology.server.remote.ServerLauncher104' }
 }
-//106: the normal build ships only MaRed. The standalone launcher remains an explicit optional task.
-tasks.register('retireStandaloneLauncher106') {
-    doLast {
-        def oldLauncher106 = layout.buildDirectory.file('libs/Genesis-server.jar').get().asFile
-        if (oldLauncher106.isFile()) {
-            boolean generatedLauncher106 = false
-            try {
-                def archive106 = new java.util.zip.ZipFile(oldLauncher106)
-                try {
-                    def entry106 = archive106.getEntry('META-INF/MANIFEST.MF')
-                    if (entry106 != null && entry106.size >= 0 && entry106.size < 16384) {
-                        def stream106 = archive106.getInputStream(entry106)
-                        try {
-                            def manifest106 = new java.util.jar.Manifest(stream106)
-                            generatedLauncher106 = manifest106.mainAttributes.getValue('Main-Class') == 'com.fixmer.genesis.technology.server.remote.ServerLauncher104' && archive106.getEntry('genesis/server104/mared.jar') != null
-                        } finally { stream106.close() }
-                    }
-                } finally { archive106.close() }
-            } catch (IOException ignored106) { }
-            if (generatedLauncher106 && !oldLauncher106.delete()) throw new GradleException('Cannot remove old generated Genesis-server.jar; close its launcher and build again.')
-        }
-    }
-}
-tasks.named('assemble') { dependsOn tasks.named('retireStandaloneLauncher106') }
-
 // Same-folder controller contracts; game/native Windows acceptance remains separate.
 tasks.register('inplaceServerChecks104', JavaExec) {
     dependsOn tasks.named('testClasses')
@@ -1118,6 +1127,14 @@ tasks.register('workspaceRealtimeChecks130', JavaExec) {
 }
 tasks.named('check') { dependsOn tasks.named('workspaceRealtimeChecks130') }
 
+tasks.register('workspaceSmoothChecks175', JavaExec) {
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.fixmer.genesis.technology.workspace.live122.WorkspaceSmoothChecks175'
+}
+tasks.named('check') { dependsOn tasks.named('workspaceSmoothChecks175') }
+
+
 // Shared workspace UI, invitation consent, permissions and complete join snapshots.
 tasks.register('workspaceInvitationChecks131', JavaExec) {
     dependsOn testClasses
@@ -1141,6 +1158,13 @@ tasks.register('workspaceUnifiedChecks133', JavaExec) {
     mainClass = 'com.fixmer.genesis.technology.workspace.live122.WorkspaceUnifiedChecks133'
 }
 tasks.named('check') { dependsOn tasks.named('workspaceUnifiedChecks133') }
+
+tasks.register('workspaceJourneyChecks', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.fixmer.genesis.technology.workspace.live122.WorkspaceJourneyChecks'
+}
+tasks.named('check') { dependsOn tasks.named('workspaceJourneyChecks') }
 
 //134: file-audit regressions for project storage and linked folders; no game renderer.
 tasks.register('storageAuditChecks134', JavaExec) {
@@ -1381,6 +1405,14 @@ tasks.register('deviceChecks153',JavaExec) {
 }
 tasks.named('check') { dependsOn tasks.named('deviceChecks153') }
 
+tasks.register('deviceRolloutChecks', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.fixmer.mared.DeviceRolloutChecks'
+    maxHeapSize = '256m'
+}
+tasks.named('check') { dependsOn tasks.named('deviceRolloutChecks') }
+
 tasks.register('uxWireChecks154',JavaExec) {
     dependsOn tasks.named('testClasses')
     classpath=sourceSets.test.runtimeClasspath
@@ -1405,6 +1437,32 @@ tasks.register('serverWorkflowChecks156',JavaExec) {
 }
 tasks.named('check') { dependsOn tasks.named('serverWorkflowChecks156') }
 
+tasks.register('serverOwnerToolChecks', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.fixmer.genesis.technology.server.remote.ServerOwnerToolChecks'
+}
+tasks.named('check') { dependsOn tasks.named('serverOwnerToolChecks') }
+
+tasks.register('legacyServerRecoveryChecks', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.fixmer.genesis.technology.server.remote.LegacyServerRecoveryChecks'
+}
+tasks.named('check') { dependsOn tasks.named('legacyServerRecoveryChecks') }
+
+tasks.register('serverPanelChecks', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.fixmer.genesis.technology.server.remote.ServerPanelChecks'
+}
+tasks.register('workspaceJournalDeltaChecks', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.fixmer.genesis.technology.workspace.collaboration121.WorkspaceJournalDeltaChecks'
+}
+tasks.named('check') { dependsOn tasks.named('serverPanelChecks'), tasks.named('workspaceJournalDeltaChecks') }
+
 // Packaged client input for runClient and launcher-owned jar locations.
 tasks.register('clientModSetChecks157',JavaExec) {
     dependsOn tasks.named('testClasses')
@@ -1422,3 +1480,15 @@ tasks.register('tlsChecks159',JavaExec) {
     maxHeapSize='256m'
 }
 tasks.named('check') { dependsOn tasks.named('tlsChecks159') }
+
+tasks.register('serverControlChecks', JavaExec) {
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.fixmer.genesis.technology.server.remote.ServerControlChecks'
+}
+tasks.register('workbenchLayoutChecks', JavaExec) {
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.fixmer.genesis.technology.editor.WorkbenchLayoutChecks'
+}
+tasks.named('check') { dependsOn tasks.named('serverControlChecks'), tasks.named('workbenchLayoutChecks') }

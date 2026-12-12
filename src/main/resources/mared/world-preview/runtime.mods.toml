@@ -1,0 +1,7 @@
+modLoader="lowcodefml"
+loaderVersion="[4,)"
+license="MIT"
+[[mods]]
+modId="mared_preview_runtime"
+version="1.0.0"
+displayName="MaRed Preview Runtime"

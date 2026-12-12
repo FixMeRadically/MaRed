@@ -344,6 +344,46 @@ public final class SourceProjects {
         if(Files.exists(result,LinkOption.NOFOLLOW_LINKS)&&!result.toRealPath().startsWith(rootDir.toRealPath()))throw fail("Resolved path escapes linked project root");
         return result;
     }
+    public synchronized void createTemplateFiles(String id, Map<String, String> files) throws IOException {
+        if (linkedMinecraft(id) && temporaryBound == null) {
+            withBound(workingDirectory(id), () -> { createTemplateFiles(id, files); return null; });
+            return;
+        }
+        var targets = new LinkedHashMap<Path, byte[]>();
+        for (var entry : new TreeMap<>(files).entrySet()) {
+            Path file = source(id, entry.getKey());
+            noAlias(file);
+            if (Files.exists(file, LinkOption.NOFOLLOW_LINKS)) throw fail("File already exists: " + entry.getKey());
+            if (targets.put(file, bytes(entry.getValue())) != null) throw fail("Duplicate template file");
+        }
+        var created = new ArrayList<Path>();
+        try {
+            for (var entry : targets.entrySet()) {
+                Path file = entry.getKey();
+                directories(file.getParent());
+                noAlias(file);
+                Path temporary = Files.createTempFile(file.getParent(), ".mared-template-", ".tmp");
+                try {
+                    Files.write(temporary, entry.getValue());
+                    Files.move(temporary, file);
+                    created.add(file);
+                } finally {
+                    Files.deleteIfExists(temporary);
+                }
+            }
+        } catch (IOException | RuntimeException error) {
+            for (Path file : created) {
+                try {
+                    if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) && Files.size(file) == targets.get(file).length
+                            && Arrays.equals(Files.readAllBytes(file), targets.get(file))) Files.delete(file);
+                } catch (IOException cleanup) {
+                    error.addSuppressed(cleanup);
+                }
+            }
+            throw error;
+        }
+    }
+
     public synchronized void createDirectory(String id,String folder)throws IOException {
         Path current=linkedMinecraft(id)?workingDirectory(id):projectPath(id);
         Path path=entryPath(id,folder);var created=new ArrayList<Path>();
@@ -669,21 +709,118 @@ public final class SourceProjects {
         for(String name:ProjectDependencies.FILES){Path p=entryPath(id,name);if(Files.exists(p,LinkOption.NOFOLLOW_LINKS))files.put(name,decode(readBytes(p,MAX_BYTES)));}
         return new ProjectDependencies.State(files);
     }
+    private record DependencyUpdate(Map<String,byte[]> originals,Map<String,byte[]> output) {}
+
     /** Conflict checked multi-file update, restoring bytes on a local write failure. */
-    public synchronized void setDependencies(String id,ProjectDependencies.State expected,ProjectDependencies.Config config)throws IOException{setDependencies(id,expected,config,()->false);}
-    public synchronized void setDependencies(String id,ProjectDependencies.State expected,ProjectDependencies.Config config,java.util.function.BooleanSupplier cancelled)throws IOException{
-        if(linkedMinecraft(id)&&temporaryBound==null){withBound(workingDirectory(id),()->{setDependencies(id,expected,config,cancelled);return null;});return;}
-        Objects.requireNonNull(cancelled);if(cancelled.getAsBoolean()||Thread.currentThread().isInterrupted())throw fail("Dependency update cancelled");
-        if(!dependencyState(id).equals(expected))throw fail("Dependency files changed externally; reopen dependency manager");
-        if(config.localLibraries()){var jars=JavaSourceRunner.librarySnapshot(javaLibraries(id));long expanded=0;var token=new JavaSourceRunner.Cancellation();for(String name:jars.keySet())expanded+=JavaSourceRunner.verifyLibrary(entryPath(id,"libraries/"+name),128L*1024*1024-expanded,token);}
-        var changes=ProjectDependencies.render(expected,config);var originals=new LinkedHashMap<String,byte[]>();var output=new LinkedHashMap<String,byte[]>();
-        for(var e:changes.entrySet()){Path p=entryPath(id,e.getKey());if(!Files.exists(p,LinkOption.NOFOLLOW_LINKS))noAlias(p);originals.put(e.getKey(),Files.exists(p,LinkOption.NOFOLLOW_LINKS)?readBytes(p,MAX_BYTES):null);output.put(e.getKey(),bytes(e.getValue()));}
-        var transaction=DependencyJournal.start(workingDirectory(id),originals,output);dependencyUpdate=true;var attempted=new ArrayList<String>();
-        try{for(var e:output.entrySet()){if(cancelled.getAsBoolean()||Thread.currentThread().isInterrupted())throw fail("Dependency update cancelled");Path p=entryPath(id,e.getKey());byte[] current=Files.exists(p,LinkOption.NOFOLLOW_LINKS)?readBytes(p,MAX_BYTES):null;
-            if(!Arrays.equals(current,originals.get(e.getKey())))throw fail("Dependency file changed during update: "+e.getKey());attempted.add(e.getKey());atomic(p,e.getValue());}if(cancelled.getAsBoolean()||Thread.currentThread().isInterrupted())throw fail("Dependency update cancelled");if(config.localLibraries())directories(workingDirectory(id).resolve("libraries"));Files.delete(DependencyJournal.path(workingDirectory(id)));
-        }catch(IOException|RuntimeException bad){Collections.reverse(attempted);for(String name:attempted)try{Path p=entryPath(id,name);byte[] current=Files.exists(p,LinkOption.NOFOLLOW_LINKS)?readBytes(p,MAX_BYTES):null;
-            if(Arrays.equals(current,output.get(name))){byte[] old=originals.get(name);if(old==null)Files.deleteIfExists(p);else atomic(p,old);}
-        }catch(IOException cleanup){bad.addSuppressed(cleanup);}try{DependencyJournal.recoverOwned(workingDirectory(id));}catch(IOException recovery){bad.addSuppressed(recovery);}throw bad;}finally{dependencyUpdate=false;transaction.close();}
+    public synchronized void setDependencies(String id,ProjectDependencies.State expected,ProjectDependencies.Config config)throws IOException {
+        setDependencies(id,expected,config,()->false);
+    }
+
+    public synchronized void setDependencies(String id,ProjectDependencies.State expected,ProjectDependencies.Config config,
+                                             java.util.function.BooleanSupplier cancelled)throws IOException {
+        if (linkedMinecraft(id) && temporaryBound==null) {
+            withBound(workingDirectory(id),()->{
+                setDependencies(id,expected,config,cancelled);
+                return null;
+            });
+            return;
+        }
+        Objects.requireNonNull(cancelled);
+        checkDependencyCancellation(cancelled);
+        if (!dependencyState(id).equals(expected)) throw dependencyConflict();
+        if (config.localLibraries()) verifyDependencyLibraries(id,cancelled);
+
+        var update=planDependencyUpdate(id,expected,config);
+        Path directory=workingDirectory(id);
+        try (var transaction=DependencyJournal.start(directory,update.originals(),update.output())) {
+            dependencyUpdate=true;
+            var attempted=new ArrayList<String>();
+            try {
+                applyDependencyUpdate(id,update,attempted,cancelled);
+                if (config.localLibraries()) directories(directory.resolve("libraries"));
+                Files.delete(DependencyJournal.path(directory));
+            } catch (IOException|RuntimeException failure) {
+                rollbackDependencyUpdate(id,directory,update,attempted,failure);
+                throw failure;
+            } finally {
+                dependencyUpdate=false;
+            }
+        }
+    }
+
+    private static void checkDependencyCancellation(java.util.function.BooleanSupplier cancelled)throws IOException {
+        if (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted()) throw fail("Dependency update cancelled");
+    }
+
+    private static IOException dependencyConflict() {
+        return fail("Dependency files changed externally; reopen dependency manager");
+    }
+
+    private void verifyDependencyLibraries(String id,java.util.function.BooleanSupplier cancelled)throws IOException {
+        var jars=JavaSourceRunner.librarySnapshot(javaLibraries(id));
+        long remaining=128L*1024*1024;
+        var token=new JavaSourceRunner.Cancellation();
+        for (String name:jars.keySet()) {
+            checkDependencyCancellation(cancelled);
+            remaining-=JavaSourceRunner.verifyLibrary(entryPath(id,"libraries/"+name),remaining,token);
+        }
+    }
+
+    private DependencyUpdate planDependencyUpdate(String id,ProjectDependencies.State expected,
+                                                  ProjectDependencies.Config config)throws IOException {
+        var changes=ProjectDependencies.render(expected,config);
+        var originals=new LinkedHashMap<String,byte[]>();
+        var output=new LinkedHashMap<String,byte[]>();
+        for (String name:ProjectDependencies.FILES) {
+            Path file=entryPath(id,name);
+            byte[] original=readDependencyFile(file);
+            String text=original==null?null:decode(original);
+            if (!Objects.equals(text,expected.files().get(name))) throw dependencyConflict();
+            if (changes.containsKey(name)) {
+                if (original==null) noAlias(file);
+                originals.put(name,original);
+            }
+        }
+        for (var change:changes.entrySet()) output.put(change.getKey(),bytes(change.getValue()));
+        return new DependencyUpdate(originals,output);
+    }
+
+    private byte[] readDependencyFile(Path file)throws IOException {
+        return Files.exists(file,LinkOption.NOFOLLOW_LINKS)?readBytes(file,MAX_BYTES):null;
+    }
+
+    private void applyDependencyUpdate(String id,DependencyUpdate update,List<String> attempted,
+                                       java.util.function.BooleanSupplier cancelled)throws IOException {
+        for (var change:update.output().entrySet()) {
+            checkDependencyCancellation(cancelled);
+            String name=change.getKey();
+            Path file=entryPath(id,name);
+            if (!Arrays.equals(readDependencyFile(file),update.originals().get(name)))
+                throw fail("Dependency file changed during update: "+name);
+            attempted.add(name);
+            atomic(file,change.getValue());
+        }
+        checkDependencyCancellation(cancelled);
+    }
+
+    private void rollbackDependencyUpdate(String id,Path directory,DependencyUpdate update,List<String> attempted,
+                                          Exception failure) {
+        for (String name:attempted.reversed()) {
+            try {
+                Path file=entryPath(id,name);
+                if (!Arrays.equals(readDependencyFile(file),update.output().get(name))) continue;
+                byte[] original=update.originals().get(name);
+                if (original==null) Files.deleteIfExists(file);
+                else atomic(file,original);
+            } catch (IOException cleanup) {
+                failure.addSuppressed(cleanup);
+            }
+        }
+        try {
+            DependencyJournal.recoverOwned(directory);
+        } catch (IOException recovery) {
+            failure.addSuppressed(recovery);
+        }
     }
     private void atomic(Path target,byte[] data) throws IOException {
         safe(target);directories(target.getParent());Path temp=Files.createTempFile(target.getParent(),".write-",".tmp");

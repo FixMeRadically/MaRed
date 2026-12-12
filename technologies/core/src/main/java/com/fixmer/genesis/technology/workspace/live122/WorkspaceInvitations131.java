@@ -38,6 +38,12 @@ public final class WorkspaceInvitations131 {
         var d=new TreeMap<String,String>();d.put("role",rights.role().name());d.put("deny",names(rights.denied()));d.put("hidden",names(rights.hidden()));d.put("prefix","");
         if(rights.rules().size()>1||!rights.rules().isEmpty()&&(!rights.denied().isEmpty()||!rights.hidden().isEmpty())){d.put("complex135","true");d.put("policy135",encodeRights135(rights));}if(!rights.rules().isEmpty()){var r=rights.rules().get(0);d.put("prefix",r.prefix());d.put("deny",names(r.denied()));d.put("hidden",names(r.hidden()));}return d;
     }
+    /** The simple form stays readable by older clients and the full policy carries overlapping scopes. */
+    public static Map<String,String> requestFields(Member rights) {
+        var result = new TreeMap<>(fields(rights));
+        result.remove("complex135");
+        return Map.copyOf(result);
+    }
     private static String encodeRights135(Member rights){var text=new StringBuilder(rights.role().name()+"|"+names(rights.denied())+"|"+names(rights.hidden()));for(var rule:rights.rules())text.append('\n').append(rule.prefix()).append('|').append(names(rule.denied())).append('|').append(names(rule.hidden()));return text.toString();}
     private static Member storedRights135(Map<String,String> fields){
         if(!fields.containsKey("policy135"))return rights(fields);

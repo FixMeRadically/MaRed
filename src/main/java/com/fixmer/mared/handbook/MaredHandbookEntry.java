@@ -3,18 +3,10 @@ package com.fixmer.mared.handbook;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 
-/**
- * Одна запись руководства — команда, переменная, селектор,
- * синтаксическая конструкция или рецепт.
- *
- * Все поля immutable. Создаётся через Builder.
- */
+/** Immutable handbook text, examples and metadata. */
 public final class MaredHandbookEntry {
-
-    // ============================================================
-    //  Основное
-    // ============================================================
 
     public final String id;                 // уникальный id ("mared.say", "vanilla.give")
     public final String name;               // отображаемое имя ("say", "@s", "if/else")
@@ -26,10 +18,6 @@ public final class MaredHandbookEntry {
     public final boolean vanilla;           // true — ванильная команда
     public final boolean mared;             // true — Mared-команда
 
-    // ============================================================
-    //  Примеры
-    // ============================================================
-
     public final List<Example> examples;
 
     public static final class Example {
@@ -40,10 +28,6 @@ public final class MaredHandbookEntry {
             this.note = note;
         }
     }
-
-    // ============================================================
-    //  Параметры
-    // ============================================================
 
     public final List<Parameter> parameters;
 
@@ -61,10 +45,6 @@ public final class MaredHandbookEntry {
         }
     }
 
-    // ============================================================
-    //  Связи и заметки
-    // ============================================================
-
     /** id других записей, на которые ссылаемся ("see also"). */
     public final List<String> seeAlso;
 
@@ -73,10 +53,7 @@ public final class MaredHandbookEntry {
 
     /** Теги для поиска: "мультиплеер", "singleplayer", "chat" и т.п. */
     public final List<String> tags;
-
-    // ============================================================
-    //  Конструктор
-    // ============================================================
+    private volatile List<String> searchTerms;
 
     private MaredHandbookEntry(Builder b) {
         this.id = b.id;
@@ -88,52 +65,59 @@ public final class MaredHandbookEntry {
         this.section = b.section;
         this.vanilla = b.vanilla;
         this.mared = b.mared;
-        this.examples = Collections.unmodifiableList(new ArrayList<>(b.examples));
-        this.parameters = Collections.unmodifiableList(new ArrayList<>(b.parameters));
+        this.examples = List.copyOf(b.examples);
+        this.parameters = List.copyOf(b.parameters);
         this.seeAlso = Collections.unmodifiableList(new ArrayList<>(b.seeAlso));
         this.notes = Collections.unmodifiableList(new ArrayList<>(b.notes));
         this.tags = Collections.unmodifiableList(new ArrayList<>(b.tags));
     }
-
-    // ============================================================
-    //  Утилиты
-    // ============================================================
 
     /** Первый пример для превью (или null). */
     public String firstExampleCode() {
         return examples.isEmpty() ? null : examples.get(0).code;
     }
 
-    /** Поиск по ключевым словам — true, если хоть одно совпало. */
-    public boolean matches(String queryLower) {
-        if (queryLower.isEmpty()) return true;
-        if (containsLower(name, queryLower)) return true;
-        if (containsLower(syntax, queryLower)) return true;
-        if (containsLower(shortDescription, queryLower)) return true;
-        if (fullDescription != null && containsLower(fullDescription, queryLower)) return true;
-        if (containsLower(category, queryLower)) return true;
-        for (Example ex : examples) {
-            if (containsLower(ex.code, queryLower)) return true;
-            if (ex.note != null && containsLower(ex.note, queryLower)) return true;
+    public boolean matches(String query) {
+        if (query == null) return false;
+        if (query.isEmpty()) return true;
+        String needle = query.toLowerCase(Locale.ROOT);
+        List<String> terms = searchTerms;
+        if (terms == null) {
+            terms = indexSearchTerms();
+            searchTerms = terms;
         }
-        for (Parameter p : parameters) {
-            if (containsLower(p.name, queryLower)) return true;
-            if (containsLower(p.description, queryLower)) return true;
-        }
-        for (String tag : tags) {
-            if (containsLower(tag, queryLower)) return true;
+        for (String term : terms) {
+            if (term.contains(needle)) return true;
         }
         return false;
     }
 
-    private static boolean containsLower(String haystack, String needleLower) {
-        if (haystack == null) return false;
-        return haystack.toLowerCase().contains(needleLower);
+    private List<String> indexSearchTerms() {
+        var terms = new ArrayList<String>();
+        index(terms, id);
+        index(terms, name);
+        index(terms, syntax);
+        index(terms, shortDescription);
+        index(terms, fullDescription);
+        index(terms, category);
+        index(terms, section);
+        for (Example example : examples) {
+            index(terms, example.code);
+            index(terms, example.note);
+        }
+        for (Parameter parameter : parameters) {
+            index(terms, parameter.name);
+            index(terms, parameter.type);
+            index(terms, parameter.description);
+        }
+        for (String note : notes) index(terms, note);
+        for (String tag : tags) index(terms, tag);
+        return List.copyOf(terms);
     }
 
-    // ============================================================
-    //  Builder
-    // ============================================================
+    private static void index(List<String> terms, String text) {
+        if (text != null && !text.isEmpty()) terms.add(text.toLowerCase(Locale.ROOT));
+    }
 
     public static Builder builder(String id, String name) {
         return new Builder(id, name);

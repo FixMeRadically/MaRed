@@ -1,74 +1,44 @@
 package com.fixmer.mared.gui2.framework.components.editor;
 
-import java.util.ArrayList;
-import java.util.List;
-
-import com.fixmer.mared.gui2.framework.render.legacy.MaredUi;
-
+import com.fixmer.genesis.technology.editor.WorkbenchTheme;
+import com.fixmer.mared.gui2.framework.render.TextUtils;
+import com.fixmer.mared.technology.editor.GenesisEditorVisuals;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.util.Mth;
 
-/**
- * View-слой редактора.
- *
- * 0.3.2 (span-based rendering):
- *   Раньше текст рисовался по одному символу через g.drawString().
- *   На видимых 30×100 символах это 3000 draw calls на кадр, что на
- *   больших скриптах с подсветкой станет узким местом.
- *
- *   Теперь:
- *     - SpanResolver возвращает список TextSpan для логической строки
- *       (границы — в logical columns, цвета — ARGB);
- *     - EditorView в render конвертирует spans в visual runs
- *       (с заменой \t на пробелы), каждый run — один draw call;
- *     - selection рисуется одним rect на строку (не посимвольно);
- *     - курсор вычисляется через font.width(префикс) — как раньше,
- *       но один раз на позицию, а не в цикле по символам.
- *
- *   Производительность: O(число spans) draw calls на строку вместо
- *   O(число символов). На plain-режиме — 1 draw call на строку.
- *
- *   База для syntax highlighting: любой SpanResolver может вернуть
- *   spans по токенам (keywords / strings / numbers ...).
- */
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+
+/** Draws visual rows and maps them back to the document's logical coordinates. */
 public final class EditorView {
 
     private static final int LINE_HEIGHT    = 10;
     private static final int PADDING        = 4;
     private static final int LINE_NUM_WIDTH = 20;
     private static final int SCROLLBAR_W    = 5;
-    private static final int CURSOR_BLINK   = 500;
+    private static final long CURSOR_BLINK_NANOS = 500_000_000L;
 
-    private static int COLOR_TEXT(){return com.fixmer.mared.technology.editor.GenesisEditorVisuals.text();}
-    private static int COLOR_NUMBERS(){return com.fixmer.mared.technology.editor.GenesisEditorVisuals.dim();}
-    private static int COLOR_SELECT(){return com.fixmer.mared.technology.editor.GenesisEditorVisuals.selected();}
-    private static int COLOR_BG(){return com.fixmer.mared.technology.editor.GenesisEditorVisuals.sunken();}
-    private static int COLOR_SB_TRACK(){return com.fixmer.mared.technology.editor.GenesisEditorVisuals.track();}
+    private static int COLOR_NUMBERS(){return GenesisEditorVisuals.dim();}
+    private static int COLOR_SELECT(){return GenesisEditorVisuals.selected();}
+    private static int COLOR_BG(){return GenesisEditorVisuals.paper();}
+    private static int COLOR_SB_TRACK(){return GenesisEditorVisuals.track();}
 
     // ============================================================
     //  Wrap-кэш
     // ============================================================
 
-    private static final class LineWrap {
-        final List<String> physical;
-        final int[] charStart;
-        LineWrap(List<String> physical, int[] charStart) {
-            this.physical = physical;
-            this.charStart = charStart;
-        }
-    }
+    private record LineWrap(String source, List<String> physical, int[] charStart) {}
 
-    private final List<LineWrap> wrapCache = new ArrayList<>(64);
-    private int widthVersion = 0;
-    private int wrapCacheContentVersion = -1;
-    private int wrapCacheWidthVersion = -1;
-    private int wrapCacheAvailableWidth = -1;
-
-    private int[] visualRowStarts = null;
-    private int cachedTotalVisualRows = -1;
-    private int rowStartsContentVersion = -1;
-    private int rowStartsWidthVersion = -1;
+    private final List<LineWrap> wrapCache = new ArrayList<>();
+    private EditorDocument wrappedDocument;
+    private Font wrappedFont;
+    private int wrapRevision;
+    private int wrapWidth;
+    private int firstDirtyRow;
+    private int[] visualRowStarts = new int[0];
+    private int cachedTotalVisualRows;
 
     // ============================================================
     //  Span resolver
@@ -84,8 +54,7 @@ public final class EditorView {
     public int caretX() { return caretX; }
     public int caretY() { return caretY; }
     private int scrollLine = 0;
-    private long lastBlink = 0;
-    private boolean cursorVisible = true;
+    private long blinkStarted = System.nanoTime();
 
     private boolean draggingScrollbar = false;
     private double dragStartY = 0;
@@ -93,18 +62,16 @@ public final class EditorView {
 
     public EditorView() {}
 
-    public void invalidateWidth() { widthVersion++; }
+    public void invalidateWidth() { wrappedDocument = null; }
 
     public void resetScroll() {
         scrollLine = 0;
-        lastBlink = 0;
-        cursorVisible = true;
+        resetBlink();
         draggingScrollbar = false;
     }
 
     public void resetBlink() {
-        lastBlink = 0;
-        cursorVisible = true;
+        blinkStarted = System.nanoTime();
     }
 
     public int scrollLine() { return scrollLine; }
@@ -128,73 +95,54 @@ public final class EditorView {
         return w - PADDING * 2 - LINE_NUM_WIDTH - SCROLLBAR_W;
     }
 
-    private LineWrap getWrapFor(int logLine, int w, EditorDocument doc, Font font) {
-        ensureWrapCache(w, doc);
-        if (logLine < 0 || logLine >= doc.lineCount()) return null;
-        LineWrap cached = wrapCache.get(logLine);
-        if (cached != null) return cached;
-
-        String text = doc.line(logLine);
-        int availW = availableTextWidth(w);
-
-        List<String> physical = MaredUi.wrapLinesCached(font, text, availW);
-
-        int[] charStart = new int[physical.size()];
-        charStart[0] = 0;
-        int searchFrom = 0;
-        for (int i = 1; i < physical.size(); i++) {
-            int found = text.indexOf(physical.get(i), searchFrom);
-            if (found < 0) found = searchFrom;
-            while (found < text.length() && text.charAt(found) == ' ') found++;
-            charStart[i] = found;
-            searchFrom = found + physical.get(i).length();
-        }
-
-        LineWrap lw = new LineWrap(physical, charStart);
-        wrapCache.set(logLine, lw);
-        return lw;
+    private LineWrap getWrapFor(int row, int w, EditorDocument doc, Font font) {
+        ensureWrapCache(w, doc, font);
+        if (row < 0 || row >= doc.lineCount()) return null;
+        return wrapRow(row, doc, font);
     }
 
-    private void ensureWrapCache(int w, EditorDocument doc) {
-        int docVersion = doc.contentVersion();
-        if (wrapCacheContentVersion == docVersion
-            && wrapCacheWidthVersion == widthVersion
-            && wrapCacheAvailableWidth == availableTextWidth(w)
-            && wrapCache.size() == doc.lineCount()) return;
+    private LineWrap wrapRow(int row, EditorDocument doc, Font font) {
+        String text = doc.line(row);
+        LineWrap cached = wrapCache.get(row);
+        if (cached != null && cached.source == text) return cached;
 
-        int n = doc.lineCount();
-        wrapCache.clear();
-        for (int i = 0; i < n; i++) wrapCache.add(null);
+        List<String> physical = TextUtils.wrapLines(font, text, wrapWidth);
+        int[] starts = new int[physical.size()];
+        for (int i = 1; i < starts.length; i++) starts[i] = starts[i - 1] + physical.get(i - 1).length();
+        var wrapped = new LineWrap(text, physical, starts);
+        wrapCache.set(row, wrapped);
+        return wrapped;
+    }
 
-        wrapCacheContentVersion = docVersion;
-        wrapCacheWidthVersion = widthVersion;
-        wrapCacheAvailableWidth = availableTextWidth(w);
-        rowStartsContentVersion = -1;
+    private void ensureWrapCache(int w, EditorDocument doc, Font font) {
+        int width = availableTextWidth(w);
+        int revision = doc.contentVersion();
+        if (wrappedDocument != doc || wrappedFont != font || wrapWidth != width) {
+            wrappedDocument = doc;
+            wrappedFont = font;
+            wrapWidth = width;
+            firstDirtyRow = 0;
+            wrapCache.clear();
+        } else if (wrapRevision != revision) {
+            firstDirtyRow = Math.min(firstDirtyRow, doc.changedLineSince(wrapRevision));
+        } else {
+            return;
+        }
+        wrapRevision = revision;
+        int rows = doc.lineCount();
+        if (wrapCache.size() > rows) wrapCache.subList(rows, wrapCache.size()).clear();
+        if (wrapCache.size() < rows) wrapCache.addAll(Collections.nCopies(rows - wrapCache.size(), null));
     }
 
     private void ensureVisualRowStarts(int w, EditorDocument doc, Font font) {
-        int docVersion = doc.contentVersion();
-        if (rowStartsContentVersion == docVersion
-            && rowStartsWidthVersion == widthVersion
-            && visualRowStarts != null
-            && visualRowStarts.length == doc.lineCount() + 1) return;
-
-        ensureWrapCache(w, doc);
-
-        int n = doc.lineCount();
-        int[] starts = new int[n + 1];
-        int total = 0;
-        for (int i = 0; i < n; i++) {
-            starts[i] = total;
-            LineWrap lw = getWrapFor(i, w, doc, font);
-            total += (lw != null ? lw.physical.size() : 1);
-        }
-        starts[n] = total;
-
-        visualRowStarts = starts;
-        cachedTotalVisualRows = total;
-        rowStartsContentVersion = docVersion;
-        rowStartsWidthVersion = widthVersion;
+        ensureWrapCache(w, doc, font);
+        int rows = doc.lineCount();
+        if (visualRowStarts.length != rows + 1) visualRowStarts = Arrays.copyOf(visualRowStarts, rows + 1);
+        if (firstDirtyRow == 0) visualRowStarts[0] = 0;
+        for (int row = firstDirtyRow; row < rows; row++)
+            visualRowStarts[row + 1] = visualRowStarts[row] + wrapRow(row, doc, font).physical.size();
+        firstDirtyRow = rows;
+        cachedTotalVisualRows = visualRowStarts[rows];
     }
 
     private int totalVisualRows(int w, EditorDocument doc, Font font) {
@@ -277,9 +225,9 @@ public final class EditorView {
                             EditorDocument doc, Font font) {
         int relX = (int) mx - x - PADDING - LINE_NUM_WIDTH;
         int relY = (int) my - y - PADDING;
-        int clickedVisual = relY / LINE_HEIGHT + scrollLine;
+        int clickedVisual = Math.floorDiv(relY, LINE_HEIGHT) + scrollLine;
         int maxVisual = Math.max(0, totalVisualRows(w, doc, font) - 1);
-        clickedVisual = Mth.clamp(clickedVisual, 0, maxVisual);
+        clickedVisual = Math.clamp(clickedVisual, 0, maxVisual);
 
         int logLine = findLogicalLineByVisualRow(clickedVisual, w, doc, font);
         LineWrap wrap = getWrapFor(logLine, w, doc, font);
@@ -293,28 +241,15 @@ public final class EditorView {
         String physicalText = wrap.physical.get(physIdx);
         int baseChar = wrap.charStart[physIdx];
 
-        int accW = 0;
-        int col = physicalText.length();
-        for (int i = 0; i < physicalText.length(); i++) {
-            int chW = charWidth(physicalText, i, font);
-            if (accW + chW >= relX) { col = i; break; }
-            accW += chW;
+        int column = 0, advance = 0;
+        while (column < physicalText.length()) {
+            int end = column + Character.charCount(physicalText.codePointAt(column));
+            int width = visualWidth(font, physicalText.substring(column, end));
+            if (relX < advance + (width + 1) / 2) break;
+            column = end;
+            advance += width;
         }
-
-        int logicalCol = baseChar + col;
-        String fullLine = doc.line(logLine);
-        logicalCol = Mth.clamp(logicalCol, 0, fullLine.length());
-        return new int[]{logLine, logicalCol};
-    }
-
-    /**
-     * Ширина одного символа с учётом замены \t → "    ".
-     * Единая точка — используется и в pixelToPos, и в render.
-     */
-    private static int charWidth(String text, int idx, Font font) {
-        char c = text.charAt(idx);
-        if (c == '\t') return font.width("    ");
-        return font.width(String.valueOf(c));
+        return new int[]{logLine, baseChar + column};
     }
 
     // ============================================================
@@ -371,7 +306,7 @@ public final class EditorView {
         int travel = Math.max(1,
             scrollbarTrackH(h) - scrollbarThumbH(h, w, doc, font));
         int delta = (int) Math.round((my - dragStartY) * maxScroll / travel);
-        scrollLine = Mth.clamp(dragStartScroll + delta, 0, maxScroll);
+        scrollLine = Math.clamp(dragStartScroll + delta, 0, maxScroll);
     }
 
     public void endScrollbarDrag() {
@@ -432,147 +367,147 @@ public final class EditorView {
                        EditorDocument doc,
                        boolean focused, boolean editable, int accentColor) {
 
-        g.fill(x, y, x + w, y + h, COLOR_BG());
+        if (w < 3 || h < 3) return;
+        int paper = COLOR_BG();
+        int gutter = WorkbenchTheme.blend(paper,
+                GenesisEditorVisuals.navigation(), .70f);
+        int activeLine = WorkbenchTheme.blend(paper, accentColor, focused ? .13f : .05f);
+        int activeNumber = WorkbenchTheme.readable(accentColor, activeLine, 4.5);
+        int numberInk = WorkbenchTheme.readable(COLOR_NUMBERS(),gutter,4.5);
+        g.fill(x, y, x + w, y + h, paper);
+        int gutterRight = Math.min(x+w-1,x+PADDING+LINE_NUM_WIDTH-3);
+        g.fill(x,y,gutterRight,y+h,gutter);
+        g.fill(gutterRight,y,gutterRight+1,y+h,GenesisEditorVisuals.edge());
 
+        SpanResolver resolver = spanResolver;
         g.enableScissor(x + 1, y + 1, x + w - 1, y + h - 1);
+        try {
+            int visibleRows = visibleVisualRows(h);
+            caretX = x + PADDING + LINE_NUM_WIDTH; caretY = y + PADDING;
+            int textX0 = x + PADDING + LINE_NUM_WIDTH;
+            int lineNumX = x + PADDING;
 
-        int visibleRows = visibleVisualRows(h);
-        caretX = x + PADDING + LINE_NUM_WIDTH; caretY = y + PADDING;
-        int textX0 = x + PADDING + LINE_NUM_WIDTH;
-        int lineNumX = x + PADDING;
+            ensureVisualRowStarts(w, doc, font);
+            int totalVisual = cachedTotalVisualRows;
+            scrollLine = Math.clamp(scrollLine, 0, Math.max(0, totalVisual - visibleRows));
 
-        ensureVisualRowStarts(w, doc, font);
-        int totalVisual = cachedTotalVisualRows;
+            int visualStart = scrollLine;
+            int visualEnd = Math.min(totalVisual, scrollLine + visibleRows);
 
-        int visualStart = scrollLine;
-        int visualEnd = Math.min(totalVisual, scrollLine + visibleRows);
+            int cursorLine = doc.cursorLine();
+            int cursorCol  = doc.cursorCol();
 
-        int cursorLine = doc.cursorLine();
-        int cursorCol  = doc.cursorCol();
+            int selStartL = -1, selStartC = -1, selEndL = -1, selEndC = -1;
+            int[] sel = doc.orderedSelection();
+            if (sel != null) {
+                selStartL = sel[0]; selStartC = sel[1];
+                selEndL   = sel[2]; selEndC   = sel[3];
+            }
 
-        int selStartL = -1, selStartC = -1, selEndL = -1, selEndC = -1;
-        int[] sel = doc.orderedSelection();
-        if (sel != null) {
-            selStartL = sel[0]; selStartC = sel[1];
-            selEndL   = sel[2]; selEndC   = sel[3];
-        }
+            int startLog = findLogicalLineByVisualRow(visualStart, w, doc, font);
+            int endLog = (visualEnd > 0)
+                ? findLogicalLineByVisualRow(visualEnd - 1, w, doc, font)
+                : startLog;
+            if (endLog >= doc.lineCount()) endLog = doc.lineCount() - 1;
 
-        int startLog = findLogicalLineByVisualRow(visualStart, w, doc, font);
-        int endLog = (visualEnd > 0)
-            ? findLogicalLineByVisualRow(visualEnd - 1, w, doc, font)
-            : startLog;
-        if (endLog >= doc.lineCount()) endLog = doc.lineCount() - 1;
+            int cursorVisualRow = -1;
+            int cursorX = textX0;
 
-        int cursorVisualRow = -1;
-        int cursorX = textX0;
-
-        // Кэш spans на текущий кадр — по строке, чтобы не пересчитывать
-        // при следующих её появлениях. Простой список + индекс.
-        // На видимых строках обычно < 40 — линейного поиска достаточно.
-        // Для простоты — резолвим для каждой строки, что видим.
-        try { spanResolver.beginFrame(doc); } catch (RuntimeException ignored) { }
-        int baseColor = spanResolver.baseColor();
-
-        for (int li = startLog; li <= endLog; li++) {
-            LineWrap wrap = getWrapFor(li, w, doc, font);
-            if (wrap == null) continue;
-
-            String logicalLine = doc.line(li);
-
-            // Spans для логической строки.
-            List<TextSpan> spans;
+            boolean syntaxAvailable;
             try {
-                spans = spanResolver.resolveSpans(li, logicalLine, doc);
-            } catch (Throwable t) {
-                spans = null;
+                resolver.beginFrame(doc);
+                syntaxAvailable = true;
+            } catch (RuntimeException ignored) {
+                syntaxAvailable = false;
             }
-            if (spans == null || spans.isEmpty()) {
-                if (!logicalLine.isEmpty()) {
-                    spans = List.of(
-                        new TextSpan(0, logicalLine.length(), baseColor));
-                } else {
-                    spans = List.of();
-                }
-            }
+            int baseColor = resolver.baseColor();
 
-            int physicalStart = visualRowStarts[li];
-            List<String> physical = wrap.physical;
-            int physCount = physical.size();
+            for (int li = startLog; li <= endLog; li++) {
+                LineWrap wrap = getWrapFor(li, w, doc, font);
+                if (wrap == null) continue;
 
-            for (int pIdx = 0; pIdx < physCount; pIdx++) {
-                int currentVisual = physicalStart + pIdx;
-                if (currentVisual < scrollLine) continue;
-                if (currentVisual >= scrollLine + visibleRows) break;
-
-                int drawRow = currentVisual - scrollLine;
-                int lineY = y + PADDING + drawRow * LINE_HEIGHT;
-                if (lineY >= y + h - PADDING) continue;
-
-                String physicalText = physical.get(pIdx);
-                int baseChar = wrap.charStart[pIdx];
-                int physLen = physicalText.length();
-                int physLo = baseChar;
-                int physHi = baseChar + physLen;
-
-                if (pIdx == 0) {
-                    g.drawString(font, String.valueOf(li + 1),
-                        lineNumX, lineY, COLOR_NUMBERS(), false);
+                List<TextSpan> spans = List.of();
+                if (syntaxAvailable) {
+                    try {
+                        List<TextSpan> resolved = resolver.resolveSpans(li, doc.line(li), doc);
+                        if (resolved != null) spans = resolved;
+                    } catch (RuntimeException ignored) {
+                        // Draw the line using the foreground when a custom resolver fails.
+                    }
                 }
 
-                // --- Selection fill (один rect на строку) ---
-                if (selStartL >= 0) {
-                    int[] range = selectionRangeFor(
-                        li, physLo, physHi, physicalText, baseChar,
-                        selStartL, selStartC, selEndL, selEndC, font);
-                    if (range != null) {
-                        int xFrom = textX0 + range[0];
-                        int xTo   = textX0 + range[1];
-                        if (xTo > xFrom) {
-                            g.fill(xFrom, lineY, xTo, lineY + LINE_HEIGHT - 1,
-                                COLOR_SELECT());
+                int physicalStart = visualRowStarts[li];
+                List<String> physical = wrap.physical;
+                int firstVisible = Math.max(0, visualStart - physicalStart);
+                int lastVisible = Math.min(physical.size(), visualEnd - physicalStart);
+
+                for (int pIdx = firstVisible; pIdx < lastVisible; pIdx++) {
+                    int currentVisual = physicalStart + pIdx;
+
+                    int drawRow = currentVisual - scrollLine;
+                    int lineY = y + PADDING + drawRow * LINE_HEIGHT;
+                    if (lineY >= y + h - PADDING) continue;
+
+                    String physicalText = physical.get(pIdx);
+                    int baseChar = wrap.charStart[pIdx];
+                    int physLen = physicalText.length();
+                    int physLo = baseChar;
+                    int physHi = baseChar + physLen;
+
+                    if(li==cursorLine){
+                        int right=Math.max(gutterRight+1,x+w-SCROLLBAR_W-1);
+                        g.fill(x+1,lineY,right,lineY+LINE_HEIGHT,activeLine);
+                        if(focused)g.fill(x+1,lineY,x+2,lineY+LINE_HEIGHT,accentColor);
+                    }
+                    if (pIdx == 0) {
+                        String number=String.valueOf(li+1);
+                        g.drawString(font,number,Math.max(lineNumX,gutterRight-3-font.width(number)),
+                                lineY,li==cursorLine?activeNumber:numberInk,false);
+                    }
+
+                    // --- Selection fill (один rect на строку) ---
+                    if (selStartL >= 0) {
+                        int[] range = selectionRangeFor(
+                            li, physLo, physHi, physicalText, baseChar,
+                            selStartL, selStartC, selEndL, selEndC, font);
+                        if (range != null) {
+                            int xFrom = textX0 + range[0];
+                            int xTo   = textX0 + range[1];
+                            if (xTo > xFrom) {
+                                g.fill(xFrom, lineY, xTo, lineY + LINE_HEIGHT - 1,
+                                    COLOR_SELECT());
+                            }
                         }
                     }
-                }
 
-                // --- Spans draw ---
-                drawSpans(g, font, physicalText, physLo, physHi,
-                    spans, baseColor, textX0, lineY);
+                    // --- Spans draw ---
+                    drawSpans(g, font, physicalText, physLo, physHi,
+                        spans, baseColor, textX0, lineY);
 
-                // --- Cursor position ---
-                if (cursorLine == li
-                    && cursorCol >= baseChar
-                    && cursorCol <= baseChar + physLen) {
-                    int prefix = cursorCol - baseChar;
-                    cursorVisualRow = currentVisual;
-                    cursorX = textX0 + visualWidth(
-                        font, physicalText.substring(0, prefix));
-                }
-            }
-        }
-
-        if (cursorVisualRow >= 0) {
-            caretX = cursorX;
-            caretY = y + PADDING + (cursorVisualRow - scrollLine) * LINE_HEIGHT;
-        }
-        if (editable && focused && cursorVisualRow >= 0) {
-            long now = System.currentTimeMillis();
-            if (now - lastBlink > CURSOR_BLINK) {
-                cursorVisible = !cursorVisible;
-                lastBlink = now;
-            }
-            if (cursorVisible) {
-                int drawRow = cursorVisualRow - scrollLine;
-                if (drawRow >= 0 && drawRow < visibleRows) {
-                    int cy = y + PADDING + drawRow * LINE_HEIGHT;
-                    if (cy >= y && cy < y + h) {
-                        g.fill(cursorX, cy + 1, cursorX + 1,
-                            cy + LINE_HEIGHT - 1, accentColor);
+                    // --- Cursor position ---
+                    if (cursorLine == li
+                        && cursorCol >= baseChar
+                        && cursorCol <= baseChar + physLen) {
+                        int prefix = cursorCol - baseChar;
+                        cursorVisualRow = currentVisual;
+                        cursorX = textX0 + visualWidth(
+                            font, physicalText.substring(0, prefix));
                     }
                 }
             }
-        }
 
-        g.disableScissor();
+            if (cursorVisualRow >= 0) {
+                caretX = cursorX;
+                caretY = y + PADDING + (cursorVisualRow - scrollLine) * LINE_HEIGHT;
+            }
+            boolean blinkVisible = (System.nanoTime() - blinkStarted) / CURSOR_BLINK_NANOS % 2 == 0;
+            if (editable && focused && cursorVisualRow >= 0 && blinkVisible) {
+                g.fill(caretX, caretY + 1, caretX + 1, caretY + LINE_HEIGHT - 1, accentColor);
+            }
+        } finally {
+            g.disableScissor();
+            resolver.endFrame();
+        }
 
         if (isScrollable(w, h, doc, font)) {
             int sbX = x + w - SCROLLBAR_W - 1;
@@ -590,60 +525,33 @@ public final class EditorView {
     //  Span drawing
     // ============================================================
 
-    /**
-     * Рисует физическую строку по spans.
-     *
-     * Логика:
-     *   1. Пройтись по spans, отсекая по границам [physLo, physHi).
-     *   2. Смежные spans одного цвета — слить в один run.
-     *   3. Между spans — заполнить baseColor.
-     *   4. Каждый run — один drawString.
-     */
-    private static void drawSpans(GuiGraphics g, Font font,
-                                  String physicalText,
-                                  int physLo, int physHi,
-                                  List<TextSpan> spans,
-                                  int baseColor,
-                                  int textX0, int lineY) {
-
-        int physLen = physicalText.length();
-        if (physLen == 0) return;
-
-        int curX = textX0;
-        int cursor = 0; // индекс в physicalText
-
-        int n = spans.size();
-        for (int i = 0; i < n; i++) {
-            TextSpan s = spans.get(i);
-            TextSpan clamped = s.clamp(physLo, physHi);
-            if (clamped == null) continue;
-
-            int pStart = clamped.start() - physLo;
-            int pEnd = clamped.end() - physLo;
-
-            if (pStart > cursor) {
-                // Заполнить baseColor до span'а
-                curX = drawRun(g, font, physicalText,
-                    cursor, pStart, curX, lineY, baseColor);
-                cursor = pStart;
-            } else if (pStart < cursor) {
-                // Span перекрывается с уже нарисованным — обрезаем
-                // по текущему курсору. Приоритет у первого.
-                if (pEnd <= cursor) continue;
-                pStart = cursor;
+    /** Clip spans to this visual row and combine adjacent runs of the same colour. */
+    private static void drawSpans(GuiGraphics g, Font font, String physicalText, int physLo, int physHi,
+                                  List<TextSpan> spans, int baseColor, int x, int y) {
+        int runStart = 0, cursor = 0, color = baseColor;
+        for (TextSpan span : spans) {
+            int start = Math.max(cursor, span.start() - physLo);
+            int end = Math.min(physHi, span.end()) - physLo;
+            if (end <= start) continue;
+            if (start > cursor && color != baseColor) {
+                x = drawRun(g, font, physicalText, runStart, cursor, x, y, color);
+                runStart = cursor;
+                color = baseColor;
             }
-
-            curX = drawRun(g, font, physicalText,
-                pStart, pEnd, curX, lineY, clamped.color());
-            cursor = pEnd;
-
-            if (cursor >= physLen) break;
+            if (span.color() != color) {
+                x = drawRun(g, font, physicalText, runStart, start, x, y, color);
+                runStart = start;
+                color = span.color();
+            }
+            cursor = end;
+            if (cursor == physicalText.length()) break;
         }
-
-        if (cursor < physLen) {
-            drawRun(g, font, physicalText,
-                cursor, physLen, curX, lineY, baseColor);
+        if (cursor < physicalText.length() && color != baseColor) {
+            x = drawRun(g, font, physicalText, runStart, cursor, x, y, color);
+            runStart = cursor;
+            color = baseColor;
         }
+        drawRun(g, font, physicalText, runStart, physicalText.length(), x, y, color);
     }
 
     private static int drawRun(GuiGraphics g, Font font,

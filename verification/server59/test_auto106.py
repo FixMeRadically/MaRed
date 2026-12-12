@@ -65,6 +65,10 @@ class Auto106(unittest.TestCase):
   (self.root/'auto106.request').write_bytes(b'forged')
   with self.assertRaises(Exception):self.handoff()
   self.assertFalse(self.created)
+ def test_unfinished_client_release_blocks_handoff(self):
+  write(self.root/'rollout118',self.key,dict(schema='118',phase='PREPARED'))
+  with self.assertRaisesRegex(ValueError,'SERVER105_RECOVERY_PENDING'):self.handoff()
+  self.assertFalse(self.created);self.source.__enter__.assert_not_called()
  def test_own_agent_pin_checks_both_files(self):
   boot=self.root/'boot106';boot.mkdir();(boot/'agent.jar').write_bytes(b'own agent');(boot/'core.jar').write_bytes(b'own core');write(self.root/'agent106',self.key,dict(schema='106',profile=str(self.server),sha=sha(boot/'agent.jar'),coreSha=sha(boot/'core.jar')))
   text='-Xmx2G\n'+OPTION+'\n';self.assertNotIn(OPTION,without_approved_agent(self.server,text));(boot/'core.jar').write_bytes(b'changed')
@@ -76,15 +80,39 @@ class Auto106(unittest.TestCase):
   with self.assertRaisesRegex(ValueError,'DUPLICATE'):without_approved_agent(self.server,OPTION+'\n'+OPTION)
 
 class StarterResult106(unittest.TestCase):
+ def test_start_waits_for_a_stopped_owner_to_release_its_lease(self):
+  import contextlib,importlib.util
+  path=Path(__file__).resolve().parents[2]/'tools/server104.py';spec=importlib.util.spec_from_file_location('starter106_retiring',path);module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+  with tempfile.TemporaryDirectory() as tmp:
+   server=Path(tmp);root=root_for(server);root.mkdir(parents=True);key=b'x'*32;(root/'owner74.key').write_bytes(key);app=server/'app';java=server/'java'
+   def acknowledge(*_):
+    ticket=module.read(root/'start104',key)['ticket']
+    write(root/'start104.answer',key,dict(schema='104',ticket=ticket,result='STARTED'))
+   with patch.object(module,'prepare',return_value=({},root)),patch.object(module,'spawn',side_effect=acknowledge) as spawn,patch.object(module,'minecraft_port',return_value=contextlib.nullcontext()),patch.object(module,'lease',side_effect=[BlockingIOError(),contextlib.nullcontext()]),patch.object(module.time,'sleep') as sleep,patch.object(module,'current',side_effect=[dict(phase='STOPPED'),dict(phase='STARTING')]):
+    self.assertEqual(module.start_locked(server,app,java)['phase'],'STARTING')
+    sleep.assert_called_once_with(.1)
+    spawn.assert_called_once()
+ def test_first_start_waits_until_owner_writes_its_ticket(self):
+  import contextlib,importlib.util
+  path=Path(__file__).resolve().parents[2]/'tools/server104.py';spec=importlib.util.spec_from_file_location('starter106_first',path);module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+  with tempfile.TemporaryDirectory() as tmp:
+   server=Path(tmp);root=root_for(server);root.mkdir(parents=True);key=b'x'*32;(root/'owner74.key').write_bytes(key);app=server/'app';java=server/'java'
+   def acknowledge(_):
+    ticket=module.read(root/'start104',key)['ticket']
+    write(root/'start104.answer',key,dict(schema='104',ticket=ticket,result='STARTED'))
+   with patch.object(module,'prepare',return_value=({},root)),patch.object(module,'spawn'),patch.object(module,'minecraft_port',return_value=contextlib.nullcontext()),patch.object(module.time,'sleep',side_effect=acknowledge),patch.object(module,'current',return_value=dict(phase='STARTING')):
+    self.assertEqual(module.start_locked(server,app,java)['phase'],'STARTING')
  def test_matching_live_owner_is_returned_with_warning_and_original_trace(self):
   import importlib.util
   path=Path(__file__).resolve().parents[2]/'tools/server104.py';spec=importlib.util.spec_from_file_location('starter106',path);module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
   with tempfile.TemporaryDirectory() as tmp:
    server=Path(tmp);root=root_for(server);root.mkdir(parents=True);(root/'logs').mkdir();(root/'owner74.key').write_bytes(b'x'*32);key=b'x'*32;app=server/'app';java=server/'java.exe';run=str(uuid.uuid4());ticket=str(uuid.uuid4())
    write(root/'start104',key,dict(schema='104',ticket=ticket,profile=str(server),app=str(app),java=str(java)));write(root/'start104.answer',key,dict(schema='104',ticket=ticket,result='STARTED',error='',run=run))
-   with patch.object(module,'prepare',return_value=({},root)),patch.object(module,'start_locked',side_effect=PermissionError('sharing fixture')),patch.object(module,'current',return_value=dict(run=run,phase='RUNNING')):
+   with patch.object(module,'prepare',return_value=({},root)),patch.object(module.sys,'platform','win32'),patch.object(module,'start_locked',side_effect=PermissionError('sharing fixture')),patch.object(module,'current',return_value=dict(run=run,phase='RUNNING')):
     self.assertEqual(module.start(server,app,java)['phase'],'RUNNING')
    self.assertIn('sharing fixture',(root/'logs/helper-warning106.log').read_text())
+   with patch.object(module,'prepare',return_value=({},root)),patch.object(module.sys,'platform','linux'),patch.object(module,'start_locked',side_effect=ValueError('SERVER104_LINUX_SCOPE_UNCONFIRMED')),patch.object(module,'current',return_value=dict(run=run,phase='RUNNING')):
+    with self.assertRaisesRegex(ValueError,'SCOPE_UNCONFIRMED'):module.start(server,app,java)
  def test_unrelated_owner_does_not_turn_failure_into_success(self):
   import importlib.util
   path=Path(__file__).resolve().parents[2]/'tools/server104.py';spec=importlib.util.spec_from_file_location('starter106_bad',path);module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)

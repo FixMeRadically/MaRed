@@ -36,11 +36,13 @@ class SourceLease70:
   if self.handle:self.k.CloseHandle(self.handle);self.handle=None
 
 def environment(java,profile):
- env={k:v for k,v in os.environ.items() if k.upper() in {'SYSTEMROOT','WINDIR','USERPROFILE','APPDATA','LOCALAPPDATA','PROGRAMDATA','COMSPEC'}}
- if os.name!='nt':
-  # Java decodes POSIX command-line paths using the process locale.
-  env.update({k:os.environ[k] for k in ('LANG','LC_ALL','LC_CTYPE') if k in os.environ})
  temp=Path(profile)/'remote70-temp';temp.mkdir(exist_ok=True)
+ if os.name!='nt':
+  # Keep locale for UTF-8 paths and avoid inheriting Java option overrides.
+  env={k:os.environ[k] for k in ('LANG','LC_ALL','LC_CTYPE','TZ') if k in os.environ}
+  env.update(JAVA_HOME=str(Path(java).parent.parent),PATH=os.pathsep.join((str(Path(java).parent),os.defpath)),TMPDIR=str(temp))
+  return env
+ env={k:v for k,v in os.environ.items() if k.upper() in {'SYSTEMROOT','WINDIR','USERPROFILE','APPDATA','LOCALAPPDATA','PROGRAMDATA','COMSPEC'}}
  env.update({'JAVA_HOME':str(Path(java).parent.parent),'PATH':str(Path(java).parent)+';'+str(Path(os.environ.get('SystemRoot','C:\\Windows'))/'System32'),'TEMP':str(temp),'TMP':str(temp)})
  return env
 

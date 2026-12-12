@@ -10,7 +10,7 @@ public final class SessionHandoff89 {
   if(!expected.keySet().equals(CONTEXT)||!d.keySet().equals(REQUEST)||!"89".equals(d.get("schema"))||CONTEXT.stream().anyMatch(k->!Objects.equals(d.get(k),expected.get(k))))throw bad("BINDING");
   for(String k:List.of("request","nonce","sourceRun"))if(!UUID.fromString(d.get(k)).toString().equals(d.get(k))||UUID.fromString(d.get(k)).equals(new UUID(0,0)))throw bad("BINDING");
   if(!UUID.fromString(d.get("account")).toString().equals(d.get("account"))||d.get("mode").equals("ONLINE")&&UUID.fromString(d.get("account")).equals(new UUID(0,0)))throw bad("BINDING");
-  long issued=Long.parseLong(d.get("issued"));if(now<issued||now-issued>10000||!Set.of("ONLINE","LOCAL_OFFLINE").contains(d.get("mode"))||!Set.of("INITIAL","MANAGED").contains(d.get("scope")))throw bad("HANDOFF_TIMEOUT");return d;
+  long issued=Long.parseLong(d.get("issued"));if(now<issued||now-issued>10000||!DeviceRollout.validMode(d.get("mode"))||!Set.of("INITIAL","MANAGED").contains(d.get("scope")))throw bad("HANDOFF_TIMEOUT");return d;
  }
  public static void answer(Path root,Map<String,String> request,Map<String,String> user,long now)throws Exception{
   if(!user.keySet().equals(Set.of("account","name","accessToken","userType")))throw bad("SESSION");var d=new TreeMap<>(request);

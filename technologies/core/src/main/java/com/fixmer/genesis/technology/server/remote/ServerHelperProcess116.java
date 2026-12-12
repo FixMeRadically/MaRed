@@ -18,6 +18,17 @@ public final class ServerHelperProcess116 {
   try{if(helper.waitFor(timeout,unit))return true;stop(helper);return false;}
   catch(InterruptedException interrupted){stop(helper);Thread.currentThread().interrupt();throw interrupted;}
  }
+ /** One-shot owner toolkit operations can run under an interpreter launcher. */
+ static void stopOwnerTool(Process helper){
+  boolean interrupted=Thread.interrupted();
+  try(var tree=helper.descendants()){
+   var children=tree.toList();
+   children.reversed().forEach(ProcessHandle::destroyForcibly);
+   if(!children.isEmpty())helper.waitFor(250,TimeUnit.MILLISECONDS);
+  }catch(InterruptedException cancelled){interrupted=true;}
+  catch(SecurityException|UnsupportedOperationException unavailable){/* The direct helper is still owned. */}
+  finally{stop(helper);if(interrupted)Thread.currentThread().interrupt();}
+ }
  private static void stop(Process helper){
   if(!helper.isAlive())return;helper.destroy();boolean interrupted=Thread.interrupted();
   try{if(!helper.waitFor(2,TimeUnit.SECONDS)){helper.destroyForcibly();helper.waitFor(2,TimeUnit.SECONDS);}}

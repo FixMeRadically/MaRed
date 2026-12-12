@@ -1,12 +1,14 @@
 """Optional, bounded control routes on the existing TLS host. No public keys/tokens/private files served."""
-import hashlib,re,uuid,time
+import hashlib,re,threading,uuid,time
 from pathlib import Path
 from .common import safe,atomic
 from .bridge67 import verify
 from .control73 import decode
 
 class Routes73:
- def __init__(self,root,prefix):self.root=safe(root);self.prefix=prefix+'control73/'
+ def __init__(self,root,prefix):
+  self.root=safe(root);self.prefix=prefix+'control73/'
+  self.receipts=threading.Lock()
  def route(self,handler):
   path=handler.path
   if not path.startswith(self.prefix):return False
@@ -78,8 +80,12 @@ class Routes73:
     inbox=safe(self.root/'inbox')
     # Per-capability fixed slot; no unlimited inbox/file creation, even with valid credentials.
     target=inbox/(client+'.packet')
-    if target.exists() and target.read_bytes()!=data:handler.send_error(409);return True
-    atomic(target,data);handler.send_response(202);handler.send_header('Content-Length','0');handler.end_headers()
+    with self.receipts:
+     try:pending=safe(target).read_bytes()
+     except FileNotFoundError:pending=None
+     if pending is None:atomic(target,data)
+    if pending is not None and pending!=data:handler.send_error(409);return True
+    handler.send_response(202);handler.send_header('Content-Length','0');handler.end_headers()
    except (OSError,ValueError,KeyError):handler.send_error(403)
    return True
   handler.send_error(404);return True

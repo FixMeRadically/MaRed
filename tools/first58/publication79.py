@@ -28,7 +28,7 @@ def baseline(root,key,fallback=None,project=None):
  raise ValueError('PUBLICATION79_BASELINE_REQUIRED')
 
 def available(root,key):
- if (root/'recovered77').exists():raise ValueError('PUBLICATION79_RECOVERED_ROOT')
+ if (root/'recovered77').exists() or (root/'migration77').exists():raise ValueError('PUBLICATION79_RECOVERED_ROOT')
  if (root/'import77.pending').exists():raise ValueError('PUBLICATION79_INCOMPLETE_ROOT')
  if not (root/'view75').exists():return
  d=read(root/'view75',key)
@@ -51,8 +51,8 @@ def run(project,root,client,server,label,ttl,ticket=None,seed_override=None):
  proof=subprocess.run([s['java'],'-XX:-UsePerfData','-cp',str(core_classpath(project)),'com.fixmer.genesis.technology.server.remote.PublicationStatus79',str(seed)],capture_output=True,text=True,timeout=180,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
  if proof.returncode:raise ValueError('PUBLICATION79_BASELINE')
  info=json.loads(proof.stdout)
- if release is not None and info['release']!=release or info['minecraft']!=s['minecraft'] or info['neoforge']!=s['neoforge'] or int(info['game'].rsplit(':',1)[1])!=int(s['port']):raise ValueError('PUBLICATION79_BASELINE')
- if s['auth']=='false' and info['game'].rsplit(':',1)[0] not in {'localhost','127.0.0.1','[::1]'}:raise ValueError('PUBLICATION79_OFFLINE_LOOPBACK')
+ if release is not None and info['release']!=release or info['minecraft']!=s['minecraft'] or info['neoforge']!=s['neoforge'] or not base.published_port_matches(s,info['game']):raise ValueError('PUBLICATION79_BASELINE')
+ if base.legacy_local_only(s) and not base.local_routes(info['game'],info['endpoint']):raise ValueError('PUBLICATION79_OFFLINE_LOOPBACK')
  available(root,key)
  r=subprocess.run(args,capture_output=True,text=True,timeout=300,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
  if r.returncode:

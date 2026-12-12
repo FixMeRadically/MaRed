@@ -16,6 +16,25 @@ public final class Renewal85 {
  public static void same(Path id,Path source,Path target)throws Exception{
   var a=inspect(id,source);var b=inspect(id,target);for(String k:List.of("clientSeal","serverSeal","signer","game","endpoint","distribution","minecraft","neoforge"))if(!a.get(k).equals(b.get(k)))throw fail("CODE_OR_IDENTITY_CHANGED");
  }
+ /** Author an immutable metadata successor containing exactly the current code on both sides. */
+ public static Map<String,Object> route(Path id,Path source,Path staging,String label,String game,String endpoint)throws Exception{
+  id=FirstLaunchFiles.safe(id);source=FirstLaunchFiles.safe(source);staging=FirstLaunchFiles.safe(staging);
+  var next=new Publication79.Route(game,endpoint);
+  var pub=FirstLaunchFiles.read(id.resolve("public.der"),256);
+  var original=DedicatedRelease74.verifyHistorical(source,pub);
+  var old=original.offer();
+  if(old.game().equals(next.game())&&old.endpoint().equals(next.endpoint()))throw fail("ADDRESS_UNCHANGED");
+  var client=client(source,old,pub);
+  Path work=Files.createTempDirectory(staging.getParent(),".route-publish-");
+  try{
+   FirstLaunchFiles.privateMode(work);
+   extract(source.resolve("public/client-"+old.archiveSha()+".zip"),client.manifest().files(),work.resolve("client"));
+   extract(source.resolve("server.zip"),original.archive().manifest().files(),work.resolve("server"));
+   return Publication79.authorRoute(id,source.resolve("public"),work.resolve("client"),work.resolve("server"),staging,label,next);
+  }finally{
+   try(var files=Files.walk(work)){for(Path path:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(path);}
+  }
+ }
  public static boolean head(Path id,Path source,Path releases)throws Exception{return head(id,source,releases,"none");}
  public static boolean head(Path id,Path source,Path releases,String ignored)throws Exception{
   if(!ignored.equals("none")&&!ignored.matches("[A-Za-z0-9_-]{1,40}"))throw fail("ARGUMENTS");
@@ -75,5 +94,5 @@ public final class Renewal85 {
    try(var paths=Files.walk(work)){for(Path path:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(path);}
   }
  }
- public static void main(String[] a){try{Object d;if(a.length==6&&a[0].equals("trial-return"))d=trialReturn(Path.of(a[1]),Path.of(a[2]),Path.of(a[3]),Path.of(a[4]),a[5]);else if(a.length==7&&a[0].equals("renew-return"))d=renewReturn120(Path.of(a[1]),Path.of(a[2]),Path.of(a[3]),Path.of(a[4]),a[5],Long.parseLong(a[6]));else if((a.length==4||a.length==5)&&a[0].equals("head"))d=Map.of("current",head(Path.of(a[1]),Path.of(a[2]),Path.of(a[3]),a.length==5?a[4]:"none"));else if(a.length==3&&a[0].equals("inspect"))d=inspect(Path.of(a[1]),Path.of(a[2]));else if(a.length==4&&a[0].equals("same")){same(Path.of(a[1]),Path.of(a[2]),Path.of(a[3]));d=Map.of("same",true);}else if((a.length==6||a.length==7)&&a[0].equals("renew"))d=renew(Path.of(a[1]),Path.of(a[2]),Path.of(a[3]),a[4],Long.parseLong(a[5]),a.length==7?a[6]:"none");else throw fail("ARGUMENTS");System.out.println(DedicatedTools74.json(d));}catch(Exception e){String c=e.getMessage();System.err.println(c!=null&&c.matches("(?:RENEWAL85|PUBLICATION79)_[A-Z_]{1,60}")?c:"RENEWAL85_REJECTED");System.exit(2);}}
+ public static void main(String[] a){try{Object d;if(a.length==7&&a[0].equals("route"))d=route(Path.of(a[1]),Path.of(a[2]),Path.of(a[3]),a[4],a[5],a[6]);else if(a.length==6&&a[0].equals("trial-return"))d=trialReturn(Path.of(a[1]),Path.of(a[2]),Path.of(a[3]),Path.of(a[4]),a[5]);else if(a.length==7&&a[0].equals("renew-return"))d=renewReturn120(Path.of(a[1]),Path.of(a[2]),Path.of(a[3]),Path.of(a[4]),a[5],Long.parseLong(a[6]));else if((a.length==4||a.length==5)&&a[0].equals("head"))d=Map.of("current",head(Path.of(a[1]),Path.of(a[2]),Path.of(a[3]),a.length==5?a[4]:"none"));else if(a.length==3&&a[0].equals("inspect"))d=inspect(Path.of(a[1]),Path.of(a[2]));else if(a.length==4&&a[0].equals("same")){same(Path.of(a[1]),Path.of(a[2]),Path.of(a[3]));d=Map.of("same",true);}else if((a.length==6||a.length==7)&&a[0].equals("renew"))d=renew(Path.of(a[1]),Path.of(a[2]),Path.of(a[3]),a[4],Long.parseLong(a[5]),a.length==7?a[6]:"none");else throw fail("ARGUMENTS");System.out.println(DedicatedTools74.json(d));}catch(Exception e){String c=e.getMessage();System.err.println(c!=null&&c.matches("(?:RENEWAL85|PUBLICATION79)_[A-Z_]{1,60}")?c:"RENEWAL85_REJECTED");System.exit(2);}}
 }

@@ -132,3 +132,36 @@ class Changes104:
   if d['phase']!=terminal:self.phase(d,terminal)
   atomic(folder/'result104',(terminal+'\n').encode('ascii'),new=not (folder/'result104').exists())
   (self.root/'change104').unlink()
+
+ def discard_payloads(self, transaction, seal, terminal):
+  """Release the owned JAR copies after the caller has finalized the transaction."""
+  try:
+   if terminal not in {'COMMITTED','RESTORED'} or str(uuid.UUID(transaction)) != transaction:
+    return
+   active = self.load()
+   if active and active[0]['id'] == transaction:
+    return
+   folder = safe(self.root/'changes'/transaction)
+   proof = safe(folder/'result104')
+   if not proof.is_file() or proof.stat().st_size > 16 or proof.read_bytes() != (terminal+'\n').encode('ascii'):
+    return
+   with safe(folder/'plan.json').open('rb') as source:
+    plan = source.read(262145)
+   if len(plan) > 262144 or hashlib.sha256(plan).hexdigest() != seal:
+    return
+   files = json.loads(plan)['changes']
+   if not isinstance(files, dict):
+    return
+   for side in ('before','after'):
+    payload = safe(folder/side)
+    if not payload.is_dir():
+     continue
+    jars = [safe(path) for path in payload.iterdir()]
+    if any(not path.is_file() or not valid_mod_name(path.name) or path.name not in files for path in jars):
+     continue
+    for path in jars:
+     path.unlink(missing_ok=True)
+    payload.rmdir()
+  except (OSError,ValueError,KeyError):
+   # Keep the signed release and the terminal record even if cleanup is blocked.
+   pass

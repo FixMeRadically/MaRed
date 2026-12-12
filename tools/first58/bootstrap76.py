@@ -5,8 +5,10 @@ from .common import safe
 from .bootstrap_wire76 import decode
 from .runtime import core_classpath
 class ApplyLease76:
- def __init__(self,cache,account,game,endpoint):
-  root=safe(Path(cache)/'owners76');root.mkdir(exist_ok=True);name=hashlib.sha256((account+'\n'+game+'\n'+endpoint).encode()).hexdigest();self.file=safe(root/(name+'.lock')).open('a+b')
+ def __init__(self,cache,account,game,endpoint,distribution=None):
+  # A signed address change has the same publisher distribution and client owner.
+  scope='distribution\n'+distribution if distribution else game+'\n'+endpoint
+  root=safe(Path(cache)/'owners76');root.mkdir(exist_ok=True);name=hashlib.sha256((account+'\n'+scope).encode()).hexdigest();self.file=safe(root/(name+'.lock')).open('a+b')
   if self.file.tell()==0:self.file.write(b'0');self.file.flush()
   self.file.seek(0)
   try:
@@ -77,8 +79,12 @@ class Combined76:
  def abort(self):self.member.abort()
 
 def attach(worker,member):
- if not (safe(worker.r['candidate'])/'bootstrap76.cfg').exists():return member
+ device_bootstrap=member is None and worker.r.get('authMode')=='DEVICE_OFFLINE'
+ if not (safe(worker.r['candidate'])/'bootstrap76.cfg').exists():
+  if device_bootstrap:raise ValueError('CONTROL73_DEVICE_REQUIRED')
+  return member
  public=Gate76(worker);public.prepare()
+ if device_bootstrap and public.expected['phase']!='READY':raise ValueError('BOOTSTRAP76_UNAVAILABLE')
  if member:
   from .admission82 import Combined82
   return Combined82(public,member)

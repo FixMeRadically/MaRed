@@ -24,7 +24,18 @@ public final class ServerRecoveryChecks107 {
   try(var c=channel(server.resolve("world/session.lock"));var lock=c.lock(0,1,false)){blocked();}
   int port=Integer.parseInt(Files.readString(server.resolve("server.properties")).split("server-port=")[1].trim());
   try(var socket=new ServerSocket()){socket.setReuseAddress(false);socket.bind(new InetSocketAddress("0.0.0.0",port));blocked();}
-  Files.writeString(root.resolve("change104"),"DO NOT BYPASS AN INTERRUPTED INSTALL");blocked();ok(Files.exists(root.resolve("change104")));Files.delete(root.resolve("change104"));
+  Files.writeString(root.resolve("change104"),"DO NOT BYPASS AN INTERRUPTED INSTALL");
+  ok(state().get("phase").equals("RECOVERY_REQUIRED")&&state().get("repairPending").equals("true"));
+  ok(!ServerView105.of(state(),true,false).canStart()&&Files.exists(root.resolve("change104")));
+  Files.delete(root.resolve("change104"));
+  sign("rollout118",Map.of("schema","118","run",run,"phase","PREPARED"));
+  ok(state().get("phase").equals("RECOVERY_REQUIRED")&&state().get("repairPending").equals("true"));
+  sign("review104",Map.of("schema","104","reason","FOLDER118_RECOVERY_WORLD_OPEN"));
+  ok(state().get("repairPending").equals("false")&&state().get("recoveryReason").equals("FOLDER118_RECOVERY_WORLD_OPEN"));
+  rejects(()->ServerLocal105.acknowledge(server));Files.delete(root.resolve("review104"));
+  Files.writeString(root.resolve("rollout118"),"invalid journal");
+  ok(state().get("phase").equals("RECOVERY_REQUIRED")&&state().get("repairPending").equals("true"));
+  sign("rollout118",Map.of("schema","118","run",run,"phase","CLOSED"));ok(state().get("phase").equals("STOPPED"));
   sign("review104",Map.of("schema","104","reason","WORLD_MAY_HAVE_CHANGED"));ok(state().get("phase").equals("RECOVERY_REQUIRED"));ok(!ServerView105.of(state(),true,false).canStart());Files.delete(root.resolve("review104"));
   Files.delete(server.resolve("world/session.lock"));blocked();Files.createFile(server.resolve("world/session.lock"));
   Files.writeString(server.resolve("world/level.dat"),"world must remain untouched");state();ok(Files.readString(server.resolve("world/level.dat")).equals("world must remain untouched"));
@@ -38,6 +49,26 @@ public final class ServerRecoveryChecks107 {
   finally{Files.writeString(release,"release");if(!child.waitFor(15,TimeUnit.SECONDS)){child.destroyForcibly();throw new AssertionError("lock probe did not exit");}}
   ok(child.exitValue()==0);ok(state().get("phase").equals("STOPPED"));
  }
+ static void linuxProcessJournal() throws Exception {
+  if(!System.getProperty("os.name", "").equalsIgnoreCase("Linux"))return;
+  try(var c=channel(root.resolve("linux104.lock"));var lock=c.lock(0,1,false)){blocked();}
+  String boot=Files.readString(Path.of("/proc/sys/kernel/random/boot_id")).strip();
+  var record=new HashMap<>(Map.of("schema","104","run",run,"launch",UUID.randomUUID().toString(),
+                                "boot",boot,"phase","ACTIVE"));
+  sign("linux104",record);
+  ok(state().get("phase").equals("OWNER_UNAVAILABLE"));
+  ok(state().get("error").equals("SERVER104_LINUX_SCOPE_UNCONFIRMED"));
+  record.put("boot",UUID.randomUUID().toString());
+  sign("linux104",record);
+  ok(state().get("phase").equals("STOPPED"));
+  record.put("boot",boot);
+  record.put("phase","EXITED");
+  sign("linux104",record);
+  ok(state().get("phase").equals("STOPPED"));
+  Files.writeString(root.resolve("linux104"),"invalid process record");
+  blocked();
+  Files.delete(root.resolve("linux104"));
+ }
  static void installation()throws Exception{
   Path app=root.resolve("app/test107");Files.createDirectories(app.resolve("runtime"));byte[] first=core();Files.write(app.resolve("runtime/core.jar"),first);Files.writeString(server.resolve("user_jvm_args.txt"),"# keep my settings\r\n-Xmx2G\r\n");
   try(var c=channel(root.resolve("owner104.lock"));var lock=c.lock(0,1,false)){rejects(()->ServerAgent106.prepareStopped(server,app,key));ok(!Files.exists(root.resolve("boot106/agent.jar")));}
@@ -50,6 +81,6 @@ public final class ServerRecoveryChecks107 {
  }
  public static void main(String[] args)throws Exception{
   if(args.length==2&&args[0].equals("lock")){Path p=Path.of(args[1]);try(var c=channel(p.resolve("owner104.lock"));var lock=c.lock(0,1,false)){Files.writeString(p.resolve("probe-ready"),"ready");long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(12);while(!Files.exists(p.resolve("probe-release"))&&System.nanoTime()<until)Thread.sleep(20);}return;}
-  modes();server=Files.createTempDirectory("Genesis recovery107 ").toRealPath();root=ServerApp104.root(server);key=ServerBootstrap106.key(server);Files.createDirectories(server.resolve("world"));Files.createFile(server.resolve("world/session.lock"));int port;try(var socket=new ServerSocket(0)){port=socket.getLocalPort();}Files.writeString(server.resolve("server.properties"),"level-name=world\nserver-port="+port+"\n");sign("owner104",Map.of("schema","104","run",run,"profile",server.toString()));stale();locks();processLock();installation();System.out.println("Recovery107 real HMAC/file/port/locks/child-JVM/bootstrap checks passed: "+checks+"; Minecraft and Windows UI are not exercised here.");
+  modes();server=Files.createTempDirectory("Genesis recovery107 ").toRealPath();root=ServerApp104.root(server);key=ServerBootstrap106.key(server);Files.createDirectories(server.resolve("world"));Files.createFile(server.resolve("world/session.lock"));int port;try(var socket=new ServerSocket(0)){port=socket.getLocalPort();}Files.writeString(server.resolve("server.properties"),"level-name=world\nserver-port="+port+"\n");sign("owner104",Map.of("schema","104","run",run,"profile",server.toString()));stale();locks();processLock();linuxProcessJournal();installation();System.out.println("Recovery107 real HMAC/file/port/locks/child-JVM/bootstrap checks passed: "+checks+"; Minecraft and Windows UI are not exercised here.");
  }
 }

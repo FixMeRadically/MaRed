@@ -1,6 +1,9 @@
 package com.fixmer.mared.gui2.settings;
 
 import com.fixmer.mared.gui2.framework.screen.MaredScreen;
+import com.fixmer.genesis.technology.editor.EditorLayout.Rect;
+import com.fixmer.genesis.technology.editor.WorkbenchTheme.Role;
+import com.fixmer.mared.technology.editor.WorkbenchPaint;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -17,7 +20,6 @@ import com.fixmer.mared.gui2.framework.overlay.OverlayManager;
 import com.fixmer.mared.gui2.framework.overlay.ToastOverlay;
 import com.fixmer.mared.gui2.framework.render.MaredScale;
 import com.fixmer.mared.gui2.framework.render.legacy.MaredUi;
-import com.fixmer.mared.gui2.framework.render.legacy.MaredWidgets;
 import com.fixmer.mared.gui2.framework.theme.MaredThemeRegistry;
 import com.fixmer.mared.gui2.framework.theme.MaredTheme;
 import com.fixmer.mared.gui2.studio.MaredStudioScreen;
@@ -329,9 +331,8 @@ public class MaredSettingsScreen extends MaredScreen {
     private void drawSidebar(GuiGraphics g, int mouseX, int mouseY) {
         if (compact()) {
             String label = tabs.isEmpty() ? "" : tabs.get(activeIndex).displayName() + "  ▾";
-            MaredWidgets.button3D(g, font, 12, 8, contentW(), 20,
-                    font.plainSubstrByWidth(label,Math.max(1,contentW()-12)), PANEL_RAISED(), TEXT_DIM(), TEXT(),
-                    MaredUi.hovered(mouseX,mouseY,12,8,contentW(),20));
+            var box=new Rect(12,8,contentW(),20);
+            WorkbenchPaint.control(g,font,box,label,Role.NORMAL,!tabs.isEmpty(),box.contains(mouseX,mouseY),false);
             return;
         }
         MaredUi.rect(g, 0, 0, SIDEBAR_W, this.height, SIDEBAR_BG());
@@ -358,19 +359,9 @@ public class MaredSettingsScreen extends MaredScreen {
             int rowH = sidebarStep - 2;
 
             boolean active = i == activeIndex;
-            boolean hover = MaredUi.hovered(mouseX, mouseY, rowX, rowY, rowW, rowH);
-
-            if (active) {
-                MaredUi.rect(g, rowX, rowY, rowX + rowW, rowY + rowH, PANEL_BG());
-                MaredUi.rect(g, rowX, rowY, rowX + 3, rowY + rowH,
-                    logicContext?com.fixmer.mared.technology.editor.GenesisEditorVisuals.accent():tab.accentColor());
-            } else if (hover) {
-                MaredUi.rect(g, rowX, rowY, rowX + rowW, rowY + rowH, com.fixmer.mared.gui2.framework.theme.MaredThemeRegistry.active().bgHover);
-            }
-
-            MaredUi.text(g, this.font, tab.displayName(),
-                rowX + 12, rowY + 6,
-                active ? TEXT() : TEXT_DIM());
+            var row=new Rect(rowX,rowY,rowW,rowH);
+            WorkbenchPaint.row(g,font,row,tab.displayName(),"configs",active?tab.accentColor():TEXT_HEADER(),
+                    active,row.contains(mouseX,mouseY),false);
         }
         } finally { g.disableScissor(); }
     }
@@ -382,12 +373,10 @@ public class MaredSettingsScreen extends MaredScreen {
         int ch = contentH();
         if (ch <= 0 || cw <= 0) return;
 
-        MaredUi.text(g, this.font,
-            tabs.isEmpty() ? "" : tabs.get(activeIndex).displayName(),
-            cx, cy, TEXT());
-
-        int innerY = cy + 18;
-        int innerH = ch - 18;
+        if(!compact()&&!tabs.isEmpty())MaredUi.text(g,this.font,tabs.get(activeIndex).displayName(),cx,cy,TEXT());
+        int heading=compact()?0:18;
+        int innerY = cy + heading;
+        int innerH = ch - heading;
         if (innerH <= 0) return;
 
         MaredUi.rect(g, cx - 4, innerY - 4,
@@ -402,20 +391,12 @@ public class MaredSettingsScreen extends MaredScreen {
     }
 
     private void drawButtons(GuiGraphics g, int mouseX, int mouseY) {
-        boolean cancelHover = MaredUi.hovered(mouseX, mouseY,
-            cancelX, cancelY, cancelW, cancelH);
-        MaredWidgets.button3D(g, this.font, cancelX, cancelY,
-            cancelW, cancelH,
-            MaredLang.get("mared.settings.cancel"),
-            cancelHover ? com.fixmer.mared.gui2.framework.theme.MaredThemeRegistry.active().bgHover : com.fixmer.mared.gui2.framework.theme.MaredThemeRegistry.active().bgPanelRaised,
-            com.fixmer.mared.gui2.framework.theme.MaredThemeRegistry.active().danger, TEXT(), cancelHover);
-
-        boolean saveHover = MaredUi.hovered(mouseX, mouseY,
-            saveX, saveY, saveW, saveH);
-        MaredWidgets.button3D(g, this.font, saveX, saveY, saveW, saveH,
-            MaredLang.get("mared.settings.save") + " · Ctrl+S",
-            saveHover ? com.fixmer.mared.gui2.framework.theme.MaredThemeRegistry.active().bgHover : com.fixmer.mared.gui2.framework.theme.MaredThemeRegistry.active().bgPanelRaised,
-            com.fixmer.mared.gui2.framework.theme.MaredThemeRegistry.active().success, TEXT(), saveHover);
+        var cancel=new Rect(cancelX,cancelY,cancelW,cancelH);
+        var save=new Rect(saveX,saveY,saveW,saveH);
+        WorkbenchPaint.control(g,font,cancel,MaredLang.get("mared.settings.cancel"),Role.QUIET,true,
+                cancel.contains(mouseX,mouseY),false);
+        WorkbenchPaint.control(g,font,save,MaredLang.get("mared.settings.save"),Role.PRIMARY,true,
+                save.contains(mouseX,mouseY),false);
     }
 
     // ============================================================
@@ -455,11 +436,11 @@ public class MaredSettingsScreen extends MaredScreen {
         }
 
         // Content
-        if (my >= contentY() + 18 && my < contentY() + contentH()) {
+        if (my >= contentY() + (compact() ? 0 : 18) && my < contentY() + contentH()) {
             int cx = contentX();
-            int cy = contentY() + 18;
+            int cy = contentY() + (compact() ? 0 : 18);
             int cw = contentW();
-            int ch = contentH() - 18;
+            int ch = contentH() - (compact() ? 0 : 18);
             if (!tabs.isEmpty() && tabs.get(activeIndex).mouseClicked(
                     mx, my, button, cx, cy, cw, ch, ctx)) {
                 return true;
@@ -481,11 +462,11 @@ public class MaredSettingsScreen extends MaredScreen {
         }
 
         if (!tabs.isEmpty()
-            && my >= contentY() + 18 && my < contentY() + contentH()) {
+            && my >= contentY() + (compact() ? 0 : 18) && my < contentY() + contentH()) {
             int cx = contentX();
-            int cy = contentY() + 18;
+            int cy = contentY() + (compact() ? 0 : 18);
             int cw = contentW();
-            int ch = contentH() - 18;
+            int ch = contentH() - (compact() ? 0 : 18);
             if (tabs.get(activeIndex).mouseScrolled(mx, my, dy,
                 cx, cy, cw, ch, ctx)) {
                 return true;

@@ -1,6 +1,7 @@
 package com.fixmer.mared.technology.editor;
 
 import com.fixmer.genesis.technology.editor.EditorLayout.Rect;
+import com.fixmer.genesis.technology.editor.WorkbenchTheme;
 import net.minecraft.client.gui.GuiGraphics;
 
 /** Pixel faces and a projected rotating octahedron: no textures, shaders or per-frame asset loading. */
@@ -11,17 +12,18 @@ public final class GenesisEditorVisuals {
     public static final int LOGIC=0xFFAA55FF,ACCENT=0xFF9F80BB;
     private static com.fixmer.mared.gui2.framework.theme.MaredTheme cachedTheme;
     private static EditorDialogStyle cachedStyle;
+    private static WorkbenchTheme cachedWorkbench;
     private static int directionAccent152=LOGIC;
     private static java.util.Map<String,Integer> surfaces152=java.util.Map.of();
     public static void colors152(WorkbenchPreferences prefs,com.fixmer.genesis.technology.creation.CreationCatalog145.Direction direction){
         int rgb=0xff000000|prefs.directionColors152.getOrDefault(direction.id(),direction.color&0xffffff);
         if(directionAccent152!=rgb){directionAccent152=rgb;cachedTheme=null;}
-        surfaces152=prefs.surfaceColors152;
+        if(surfaces152!=prefs.surfaceColors152){surfaces152=prefs.surfaceColors152;cachedWorkbench=null;}
     }
     private static int surface152(String key,int fallback){var value=surfaces152.get(key);return value==null?fallback:0xff000000|value;}
     private static EditorDialogStyle style(){
         var theme=com.fixmer.mared.gui2.framework.theme.MaredThemeRegistry.active();
-        if(theme!=cachedTheme){cachedTheme=theme;cachedStyle=EditorDialogStyle.from(theme,directionAccent152);}
+        if(theme!=cachedTheme){cachedTheme=theme;cachedStyle=EditorDialogStyle.from(theme,directionAccent152);cachedWorkbench=null;}
         return cachedStyle;
     }
     public static int bg(){return surface152("background",com.fixmer.mared.gui2.framework.theme.MaredThemeRegistry.active().bgScreen);}
@@ -32,6 +34,11 @@ public final class GenesisEditorVisuals {
     public static int dim(){return surface152("muted",style().muted());}
     public static int accent(){return style().accent();}
     public static int sunken(){return style().input();}
+    public static int header(){return WorkbenchTheme.blend(raised(),accent(),.10f);}
+    public static int navigation(){return WorkbenchTheme.blend(panel(),accent(),.055f);}
+    public static int paper(){return surface152("editor",WorkbenchTheme.blend(sunken(), panel(), .68f));}
+    public static int folderIcon(){return surface152("folder_icon",WorkbenchTheme.blend(accent(),0xffe5bd83,.48f));}
+    public static int fileIcon(){return surface152("file_icon",WorkbenchTheme.blend(dim(),text(),.36f));}
     public static int hover(){return style().hover();}
     public static int selected(){return style().selection();}
     public static int danger(){return style().danger();}
@@ -40,6 +47,11 @@ public final class GenesisEditorVisuals {
     public static int track(){return com.fixmer.mared.gui2.framework.theme.MaredThemeRegistry.active().scrollTrack;}
     public static int thumb(){return com.fixmer.mared.gui2.framework.theme.MaredThemeRegistry.active().scrollThumb;}
     public static int quiet(){return com.fixmer.mared.gui2.framework.theme.MaredThemeRegistry.active().divider;}
+    public static WorkbenchTheme workbenchTheme(){
+        style();
+        if(cachedWorkbench==null)cachedWorkbench=new WorkbenchTheme(panel(),raised(),hover(),selected(),edge(),text(),dim(),accent());
+        return cachedWorkbench;
+    }
     private static final double[][] V={{0,-1,0},{1,0,0},{0,0,1},{-1,0,0},{0,0,-1},{0,1,0}};
     private static final int[][] E={{0,1},{0,2},{0,3},{0,4},{5,1},{5,2},{5,3},{5,4},{1,2},{2,3},{3,4},{4,1}};
     public static void face(GuiGraphics g,Rect r,int color,boolean depth){

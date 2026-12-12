@@ -95,6 +95,7 @@ public final class OverlayManager {
         for (Overlay o : ordered) {
             try { o.render(g, font, screenW, screenH, mouseX, mouseY); }
             catch (Throwable ignored) { }
+            if (o.consumeCloseRequest()) remove(o);
         }
     }
 

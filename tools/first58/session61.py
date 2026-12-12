@@ -6,6 +6,8 @@ from .wizard_model import SetupError,account_id
 
 FIELDS={'schema','pid','profile','account','name','accessToken','userType','issuedAt'}
 AUTH_OPTIONS={'--uuid','--username','--accessToken','--userType'}
+OFFLINE_MODES=frozenset({'LOCAL_OFFLINE','DEVICE_OFFLINE'})
+AUTH_MODES=OFFLINE_MODES|{'ONLINE'}
 
 def consume(project, path, pid, profile, account, now=None, allow_offline=False):
     project=safe(project);path=safe(path);profile=safe(profile)
@@ -67,7 +69,7 @@ def offline_uuid(name):
     return str(uuid.UUID(bytes=hashlib.md5(('OfflinePlayer:'+name).encode('utf-8'),usedforsecurity=False).digest(),version=3))
 
 def for_mode(argv,session,mode):
-    if mode not in {'ONLINE','LOCAL_OFFLINE'}:raise SetupError('Неизвестный режим авторизации.')
+    if mode not in AUTH_MODES:raise SetupError('Неизвестный режим авторизации.')
     if mode=='ONLINE':
         token=session['accessToken']
         if not token or token.lower() in {'0','null','none','offline','invalid'} or '${' in token or session['userType'] not in {'msa','mojang'}:

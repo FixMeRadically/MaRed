@@ -10,7 +10,7 @@ class Publication79(unittest.TestCase):
  def setUp(self):
   f=fixture.OwnerBoundaries74();f.setUp();self.addCleanup(f.doCleanups);self.root=f.root;self.key=f.key;self.s=f.s;self.client=self.root/'next-client';self.server=self.root/'next-server';self.client.mkdir();self.server.mkdir();self.release=str(uuid.uuid4());self.seed=self.root/'releases/r1/public';self.seed.mkdir(parents=True)
   write(self.root/'publication75',self.key,dict(schema='75',run=self.s['run'],label='r1',release=self.release))
-  self.info=dict(release=self.release,minecraft=self.s['minecraft'],neoforge=self.s['neoforge'],game='localhost:'+self.s['port'])
+  self.info=dict(release=self.release,minecraft=self.s['minecraft'],neoforge=self.s['neoforge'],game='localhost:'+self.s['port'],endpoint='https://localhost:8443/')
  def execute(self,ticket=None,responses=None,**changes):
   info=dict(self.info,**changes);preview=dict(ticket='a'*64,client=[dict(bytes=3,path='mods/a.jar')]*22,server=[],excludedClient=[],excludedServer=[])
   replies=responses or [Mock(returncode=0,stdout=json.dumps(info)),Mock(returncode=0,stdout=json.dumps(preview))]

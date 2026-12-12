@@ -14,6 +14,20 @@ public final class LocalFileBrowser68 {
         Path path=FirstLaunchFiles.safe(requested);
         if(!Files.isDirectory(path,LinkOption.NOFOLLOW_LINKS))throw new IOException("BROWSER_NOT_DIRECTORY");return path;
     }
+    public static List<Path> ancestors(Path path){
+        var result=new ArrayList<Path>();
+        for(Path folder=path;folder!=null;folder=folder.getParent())result.add(folder);
+        return List.copyOf(result.reversed());
+    }
+    public static boolean validDirectoryName(String name){
+        return !name.isBlank()&&name.length()<=120&&!name.endsWith(".")&&!name.endsWith(" ")
+                &&name.chars().noneMatch(c->c<32||"<>:\"/\\|?*".indexOf(c)>=0)
+                &&!name.toUpperCase(Locale.ROOT).matches("(?:CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³])(?:\\..*)?");
+    }
+    public static Path createDirectory(Path parent,String name)throws IOException{
+        if(!validDirectoryName(name))throw new IOException("BROWSER_FOLDER_NAME");
+        return Files.createDirectory(directory(parent).resolve(name));
+    }
     public static Listing list(Path requested,boolean jarOnly,String query,BooleanSupplier cancelled)throws IOException{
         return listTypes(requested,jarOnly?Set.of(".jar"):Set.of(),query,cancelled);
     }

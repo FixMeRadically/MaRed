@@ -6,7 +6,7 @@ import com.fixmer.genesis.technology.workspace.live122.WorkspaceModels147;
 import com.fixmer.mared.MaredLang;
 import com.fixmer.mared.gui2.framework.screen.MaredScreen;
 import com.fixmer.mared.gui2.shell.MaredShellScreen;
-import com.fixmer.mared.technology.workspace.live122.WorkspaceScreen122;
+import com.fixmer.mared.technology.workspace.live122.WorkspaceEditorSession;
 import com.google.gson.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -41,7 +41,7 @@ public final class DesktopBlockbenchScreen148 extends MaredScreen {
     public DesktopBlockbenchScreen148(MaredShellScreen parent,SourceProjects storage,String project,String path,BiConsumer<String,String> saved,Runnable returned){
         super(Component.literal("MaRed · Blockbench Desktop"));this.parent=parent;this.storage=storage;this.project=project;initialPath=path;this.path=path.isEmpty()?"models/model.bbmodel":path;this.saved=saved;this.returned=returned;
     }
-    public DesktopBlockbenchScreen148(MaredShellScreen parent,WorkspaceScreen122 workspace,String path,Runnable returned){
+    public DesktopBlockbenchScreen148(MaredShellScreen parent,WorkspaceEditorSession workspace,String path,Runnable returned){
         this(parent,null,workspace.context132().getOrDefault("title","Workspace"),path,(file,text)->{},returned);
         shared=new WorkspaceModelClient147(workspace.context132(),workspace::modelMetadata147);
     }

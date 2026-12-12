@@ -13,13 +13,8 @@ import com.fixmer.mared.gui2.framework.overlay.ContextMenuOverlay;
 import com.fixmer.mared.gui2.navigation.MaredNavigation;
 import com.fixmer.mared.gui2.navigation.SpaceGraph;
 import com.fixmer.mared.gui2.navigation.SpaceId;
-import com.fixmer.mared.gui2.spaces.ContentSpace;
 import com.fixmer.mared.gui2.spaces.GenesisSpace;
-import com.fixmer.mared.gui2.spaces.LogicSpace;
-import com.fixmer.mared.gui2.spaces.ResourcesSpace;
-import com.fixmer.mared.gui2.spaces.ScenariosSpace;
 import com.fixmer.mared.gui2.spaces.StudioSpace;
-import com.fixmer.mared.gui2.spaces.ToolsSpace;
 import com.fixmer.mared.gui2.spaces.WorldSpace;
 import com.fixmer.mared.gui2.studio.StudioSession;
 import com.fixmer.mared.gui2.studio.action.EditorAction;
@@ -99,7 +94,12 @@ public final class StudioRuntime implements Disposable {
 
     private void buildGraph() {
         graph.register(SpaceId.GENESIS, () -> new GenesisSpace(navigation));
-        for(SpaceId id:SpaceId.values())if(id!=SpaceId.GENESIS)graph.register(id,()->new StudioSpace(id));
+        graph.register(SpaceId.WORLD, () -> new WorldSpace(navigation, session.workbench().preferences152()));
+        for (SpaceId id : SpaceId.values()) {
+            if (id != SpaceId.GENESIS && id != SpaceId.WORLD) {
+                graph.register(id, () -> new StudioSpace(id, session));
+            }
+        }
         for(SpaceId from:SpaceId.values())for(SpaceId to:SpaceId.values())if(from!=to)graph.connect(from,to);
 
     }
@@ -205,12 +205,10 @@ public final class StudioRuntime implements Disposable {
     public void dispose() {
         if (disposed) return;
         disposed = true;
+        navigation.close();
 
         try { subs.dispose(); }
         catch (Throwable t) { Mared.LOGGER.warn("[runtime] subs dispose", t); }
-
-        try { navigation.back(); /* no-op if depth<=1 */ }
-        catch (Throwable ignored) { }
 
         try { session.shutdown(); }
         catch (Throwable t) { Mared.LOGGER.warn("[runtime] session shutdown", t); }

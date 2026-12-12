@@ -2,27 +2,26 @@ package com.fixmer.mared.handbook;
 
 import java.util.List;
 
-/**
- * Провайдер данных для руководства.
- *
- * Может быть один общий (для всей игры) или несколько — по одному на
- * каждую вкладку (commands, scripts, npc, ...). Регистрируется в
- * MaredHandbookRegistry.
- */
+/** A named collection of handbook sections and entries. */
 public interface MaredHandbookData {
-
-    /** Уникальный id провайдера, например "commands". */
     String id();
-
-    /** Отображаемое имя, например "Commands". */
     String displayName();
 
-    /** Все секции. */
-    List<MaredHandbookSection> sections();
+    default List<MaredHandbookSection> sections() {
+        return List.of();
+    }
 
-    /** Все записи (собраны из секций). */
-    List<MaredHandbookEntry> allEntries();
+    default List<MaredHandbookEntry> allEntries() {
+        return sections().stream().flatMap(section -> section.entries().stream()).toList();
+    }
 
-    /** Найти запись по id (или null). */
-    MaredHandbookEntry findById(String id);
+    default MaredHandbookEntry findById(String id) {
+        if (id == null) return null;
+        for (var section : sections()) {
+            for (var entry : section.entries()) {
+                if (id.equals(entry.id)) return entry;
+            }
+        }
+        return null;
+    }
 }

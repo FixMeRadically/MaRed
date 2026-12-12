@@ -1,112 +1,218 @@
 package com.fixmer.mared.technology.server.setup;
-import com.fixmer.genesis.technology.server.workbench156.ServerFiles156;
+
+import com.fixmer.genesis.technology.editor.EditorLayout.Rect;
+import com.fixmer.genesis.technology.server.remote.ServerControl;
+import com.fixmer.genesis.technology.server.remote.ServerView105;
 import com.fixmer.mared.gui2.framework.screen.MaredScreen;
-import com.fixmer.mared.gui2.framework.components.editor.MaredMultiLineEditBox;
-import net.minecraft.client.gui.GuiGraphics;import net.minecraft.client.gui.components.*;import net.minecraft.client.gui.screens.Screen;import net.minecraft.network.chat.Component;
-import java.nio.file.*;import java.util.*;import java.util.concurrent.*;
-/** Server folder is the scope of every page, independent of Scripts projects. */
+import com.fixmer.mared.technology.editor.GenesisEditorVisuals;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.Tooltip;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
+
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Set;
+
+/** The selected server and its current primary action. */
 public final class ServerWorkspaceScreen156 extends MaredScreen {
- private static final ExecutorService IO=Executors.newSingleThreadExecutor(r->{var t=new Thread(r,"MaRed-server-files156");t.setDaemon(true);return t;});
- private final Screen previous;private final String section;private ServerFiles156 files;private List<ServerFiles156.Entry> catalog=List.of();private ServerFiles156.Document document;private String draft="",group="",query="",status="";private int page;private boolean busy,loaded,closed,raw;private String phase156="",empty156="";private boolean joinAvailable,serverWorking;private EditBox search;private MaredMultiLineEditBox rawBox;
- public ServerWorkspaceScreen156(Screen previous,String section){super(tr("title"));this.previous=previous;this.section=section;}
+ private final Screen previous;
+ private Button primary,more;
+ private Rect overview;
+
+ public ServerWorkspaceScreen156(Screen previous){super(tr("title"));this.previous=previous;}
  private static Component tr(String key,Object...args){return Component.translatable("mared.server156."+key,args);}
- private void capture(){if(search!=null)query=search.getValue();if(rawBox!=null)draft=rawBox.getValue();}
- private Button button(String label,int x,int y,int w,Runnable action){
-  var widget=button151(Component.literal(label),b->{if(!busy)action.run();}).bounds(x,y,Math.max(1,w),20).build();
-  if(font.width(label)>w-8)widget.setTooltip(Tooltip.create(Component.literal(label)));
-  return addRenderableWidget(widget);
+
+ private void choose(){
+  String folder=InPlaceServerService104.folder();
+  Path start=folder.isBlank()?minecraft.gameDirectory.toPath():Path.of(folder);
+  open151(new LocalPickerScreen68(parent151(this),true,start,path->{
+   InPlaceServerService104.folder(path.toString());
+   InPlaceServerService104.poll(path.toString());
+  }));
  }
- private void work(Callable<Runnable> job){if(busy)return;busy=true;if(search!=null)search.setEditable(false);if(rawBox!=null)rawBox.setEditable(false);IO.execute(()->{try{Runnable done=job.call();minecraft.execute(()->{busy=false;if(!closed){done.run();rebuildWidgets();}});}catch(Exception error){minecraft.execute(()->{busy=false;if(!closed){status=Objects.toString(error.getMessage(),"SERVER156_IO");rebuildWidgets();}});}});}
- private void load(){loaded=true;String folder=InPlaceServerService104.folder();if(folder.isBlank())return;work(()->{var next=new ServerFiles156(Path.of(folder));var rows=next.catalog(section.equals("server_settings156"));return ()->{files=next;catalog=rows;status="";};});}
- private void choose(){capture();Path start;try{start=Path.of(InPlaceServerService104.folder());}catch(Exception e){start=minecraft.gameDirectory.toPath();}open151(new LocalPickerScreen68(parent151(this),true,start,p->{InPlaceServerService104.folder(p.toString());files=null;document=null;group="";query="";page=0;raw=false;loaded=false;load();}));}
- private void open(ServerFiles156.Entry entry){capture();work(()->{var next=files.read(entry.path());var recovered=files.draft(entry.path());return ()->{document=recovered==null?next:new ServerFiles156.Document(next.path(),next.text(),recovered.base());draft=recovered==null?next.text():recovered.text();status=recovered!=null&&!recovered.base().equals(next.hash())?"SERVER156_CHANGED_RELOAD":"";query="";page=0;raw=ConfigValues156.list(next.path(),draft).isEmpty();};});}
- private void save(){capture();var expected=document;String text=draft;if(expected.path().endsWith(".json"))try{com.google.gson.JsonParser.parseString(text);}catch(Exception error){status="SERVER156_INVALID_JSON";return;}work(()->{var next=files.save(expected,text);files.remember(next,next.text());return ()->{document=next;draft=next.text();status="SAVED_RESTART_REQUIRED";};});}
- @Override protected void init(){
-  capture();search=null;rawBox=null;empty156="";
-  int x=12,w=Math.max(1,width-24);
-  if(!loaded)load();
-  if(section.equals("server")){
-   serverControls(x,w);
-   return;
-  }
-  button(tr("folder").getString(),x,32,w,this::choose);
-  if(files==null){
-   if(!embedded151())button(tr("back").getString(),x,height-26,w,this::onClose);
-   return;
-  }
-  int y=62;button(tr("back").getString(),x,y,90,()->{capture();if(document!=null){if(!draft.equals(document.text())){minecraft.setScreen(new net.minecraft.client.gui.screens.ConfirmScreen(yes->{minecraft.setScreen(this);if(yes){var storage=files;var before=document;IO.execute(()->{try{storage.remember(before,before.text());}catch(Exception e){com.fixmer.mared.Mared.LOGGER.warn("[Server156] Could not clear draft",e);}});document=null;draft="";query="";page=0;rebuildWidgets();}},tr("discard"),tr("discard_hint")));return;}document=null;query="";}else if(!group.isEmpty()){group="";query="";}else{onClose();return;}page=0;rebuildWidgets();});
-  if(document!=null){button(tr("save").getString(),x+96,y,90,this::save);button(tr(raw?"form":"raw").getString(),x+192,y,Math.max(60,w-192),()->{capture();raw=!raw;rebuildWidgets();});}
-  if(document!=null&&raw){rawBox=addRenderableWidget(new MaredMultiLineEditBox(x,94,w,Math.max(30,height-146),0xFFFFCC55,()->{}));rawBox.setValue(draft);return;}
-  search=addRenderableWidget(new EditBox(font,x,90,w,20,tr("filter")));search.setMaxLength(200);search.setValue(query);search.setResponder(value->{query=value;page=0;});
-  // Filter is applied when confirmed, keeping normal text input stable.
-  button(tr("filter").getString(),x,height-50,Math.max(30,w/3),()->rebuildWidgets());button("<",x+w/3+4,height-50,40,()->{page=Math.max(0,page-1);rebuildWidgets();});button(">",x+w/3+48,height-50,40,()->{page++;rebuildWidgets();});
-  var actions=new ArrayList<Runnable>();var labels=new ArrayList<String>();String needle=query.toLowerCase(Locale.ROOT);
-  if(document!=null){for(var value:ConfigValues156.list(document.path(),draft))if((value.key()+" "+value.value()).toLowerCase(Locale.ROOT).contains(needle)){labels.add(value.key()+" = "+value.value());actions.add(()->{if(value.value().equals("true")||value.value().equals("false")){draft=ConfigValues156.replace(document.path(),draft,value.key(),Boolean.toString(!Boolean.parseBoolean(value.value())));rebuildWidgets();}else minecraft.setScreen(new ValueScreen(this,value));});}}
-  else if(group.isEmpty()){
-   var groups=new TreeMap<String,Integer>();for(var entry:catalog)if((entry.group()+" "+entry.path()).toLowerCase(Locale.ROOT).contains(needle))groups.merge(entry.group(),1,Integer::sum);
-   groups.forEach((name,count)->{labels.add(name+" · "+count);actions.add(()->{group=name;query="";page=0;rebuildWidgets();});});
-  }else for(var entry:catalog)if(entry.group().equals(group)&&entry.path().toLowerCase(Locale.ROOT).contains(needle)){labels.add(entry.path());actions.add(()->open(entry));}
-  if(labels.isEmpty())empty156=tr(query.isBlank()?"empty":"no_results").getString();
-  int count=Math.max(1,(height-174)/24),pages=Math.max(1,(labels.size()+count-1)/count);page=Math.min(page,pages-1);
-  for(int i=0;i<count&&page*count+i<labels.size();i++){int index=page*count+i;button(labels.get(index),x,118+i*24,w,actions.get(index));}
+ @Override protected void init(){serverControls();}
+ private void serverControls(){
+  int w=Math.min(490,Math.max(1,width-24)),x=(width-w)/2;
+  overview=new Rect(x,44,w,128);
+  primary=addRenderableWidget(button151(tr("choose"),button->primaryAction(),true)
+          .bounds(x+12,128,Math.max(1,w-58),22).build());
+  more=addRenderableWidget(button151(Component.literal("…"),button->openActions())
+          .bounds(x+w-41,128,29,22).build());
+  more.setTooltip(Tooltip.create(tr("actions")));
+  if(!embedded151())addRenderableWidget(button151(tr("back"),button->onClose()).bounds(x,height-28,w,20).build());
+  tick();
  }
- private void serverControls(int x,int width){
-  phase156=InPlaceServerService104.state().getOrDefault("phase","");
-  joinAvailable=files!=null&&InPlaceServerService104.canJoin128();
-  serverWorking=InPlaceServerService104.working();
-  if(files==null){
-   button(tr("folder").getString(),x,48,width,this::choose).active=!busy;
-  }else{
-   // Keep the primary operations next to the server path and current phase.
-   int gap=6,left=Math.max(1,(width-gap)/2),right=Math.max(1,width-gap-left);
-   int other=x+left+gap;
-   boolean running=phase156.equals("RUNNING");
-   button(tr(running?"stop":"start").getString(),x,49,left,()->{
-    if(InPlaceServerService104.working())return;
-    String phase=InPlaceServerService104.state().getOrDefault("phase","");
-    InPlaceServerService104.action(files.root().toString(),phase.equals("RUNNING")?"stop":"start");
-   }).active=!busy&&!serverWorking;
-   button(tr("join").getString(),other,49,right,()->InPlaceServerService104.join128(parent151(this))).active=joinAvailable;
-   button(tr("deployment").getString(),x,77,width,()->open151(new AutoDeploymentScreen156(parent151(this),null)));
-   button(tr("folder").getString(),x,105,left,this::choose);
-   button(tr("connection").getString(),other,105,right,()->open151(new ServerConnectionScreen156(parent151(this))));
-  }
-  if(!embedded151())button(tr("back").getString(),x,height-26,width,this::onClose);
+
+ private ServerView105.Controls controls(ServerControl.Snapshot state){
+  return ServerView105.controls(state.view(),!state.folder().isBlank(),state.busy(),state.working(),
+          InPlaceServerService104.canJoin128());
  }
- @Override public boolean keyPressed(int key,int scan,int modifiers){
-  if(!busy&&!section.equals("server")){
-   if((modifiers&15)==2&&key==83&&document!=null){save();return true;}
-   if((modifiers&15)==2&&key==70&&search!=null){
-    setFocused(search);
-    search.setFocused(true);
-    return true;
+
+ private void primaryAction(){
+  String folder=InPlaceServerService104.folder();
+  var control=controls(InPlaceServerService104.snapshot());
+  if(!control.enabled())return;
+  if(control.primary()!=ServerView105.PrimaryAction.SELECT&&!InPlaceServerService104.matchesFolder128(folder))return;
+  switch(control.primary()){
+   case RECOVER -> open151(new InPlaceAdvanced104(parent151(this),folder,false));
+   case JOIN -> InPlaceServerService104.join128(parent151(this));
+   case ACTIONS -> openActions();
+   case START -> InPlaceServerService104.action(folder,"start");
+   case SELECT -> choose();
+  }
+ }
+
+ private void openActions(){
+  String folder=InPlaceServerService104.folder();
+  open151(new ServerActions(InPlaceServerService104.matchesFolder128(folder)?folder:""));
+ }
+
+ private final class ServerActions extends MaredScreen {
+  private String folder;
+  private Button stop,restart;
+  ServerActions(String folder){super(tr("actions"));this.folder=folder;}
+  @Override protected void init(){
+   int w=Math.min(400,Math.max(1,width-24)),x=(width-w)/2;
+   record Entry(Component label,Runnable action){}
+   var items=new ArrayList<Entry>();
+   stop=restart=null;
+   if(!folder.isBlank()){
+    items.add(new Entry(tr("stop_short"),()->control("stop")));
+    items.add(new Entry(tr("restart"),()->control("restart")));
+    items.add(new Entry(tr("deployment"),()->minecraft.setScreen(new AutoDeploymentScreen156(this,null))));
+    items.add(new Entry(tr("connection_short"),()->minecraft.setScreen(new ServerConnectionScreen156(this))));
+    items.add(new Entry(tr("manage_tools"),()->open151(new ServerToolsScreen116(this,false,folder))));
+    items.add(new Entry(tr("diagnostics"),()->minecraft.setScreen(new InPlaceAdvanced104(this,folder,false))));
    }
-   if((key==257||key==335)&&search!=null&&search.isFocused()){
-    page=0;
-    rebuildWidgets();
-    return true;
+   if(DedicatedPanelService75.hasRemote())
+    items.add(new Entry(tr("connected_management"),()->minecraft.setScreen(new ServerRouteScreen116(this))));
+   if(!SimpleServerService103.pref("root").isBlank())
+    items.add(new Entry(tr("legacy_management"),()->open151(new SimpleServerScreen103(this,true))));
+   items.add(new Entry(tr("legacy_recovery"),()->open151(RecoveryScreen77.fromServerMenu(this))));
+   items.add(new Entry(tr("choose"),this::chooseFromActions));
+   int columns=height>=37+24*items.size()+29?1:2;
+   int itemWidth=(w-4*(columns-1))/columns;
+   int rows=(items.size()+columns-1)/columns;
+   int spacing=Math.max(12,Math.min(24,(height-63)/rows));
+   for(int i=0;i<items.size();i++){
+    var item=items.get(i);
+    var control=addRenderableWidget(button151(item.label(),b->item.action().run())
+            .bounds(x+(i%columns)*(itemWidth+4),36+(i/columns)*spacing,
+                    Math.max(1,itemWidth),Math.min(20,spacing-3)).build());
+    if(!folder.isBlank()&&i==0)stop=control;
+    else if(!folder.isBlank()&&i==1)restart=control;
    }
+   addRenderableWidget(button151(tr("back"),b->onClose()).bounds(x,height-24,w,18).build());
+   tick();
   }
-  return super.keyPressed(key,scan,modifiers);
+  private void chooseFromActions(){
+   var initial=folder.isBlank()?minecraft.gameDirectory.toPath():Path.of(folder);
+   minecraft.setScreen(new LocalPickerScreen68(this,true,initial,selected->{
+    folder=selected.toString();
+    InPlaceServerService104.folder(folder);
+    InPlaceServerService104.poll(folder);
+   }));
+  }
+  private void control(String action){
+   minecraft.setScreen(new net.minecraft.client.gui.screens.ConfirmScreen(yes->{
+    minecraft.setScreen(this);
+    if(yes&&InPlaceServerService104.matchesFolder128(folder)
+            &&folder.equals(InPlaceServerService104.folder())){
+     InPlaceServerService104.action(folder,action);
+     onClose();
+    }
+   },tr(action.equals("stop")?"stop_short":"restart"),tr(action+"_confirm")));
+  }
+  @Override public void tick(){
+   if(stop==null||restart==null)return;
+   if(!folder.equals(InPlaceServerService104.folder())){
+    stop.active=restart.active=false;
+    return;
+   }
+   InPlaceServerService104.poll(folder);
+   var state=InPlaceServerService104.snapshot();
+   boolean same=InPlaceServerService104.matchesFolder128(folder);
+   var control=controls(state);
+   stop.active=same&&control.canStop();
+   restart.active=same&&control.canRestart();
+  }
+  @Override public void onClose(){
+   minecraft.setScreen(parent151(ServerWorkspaceScreen156.this));
+  }
+  @Override public boolean isPauseScreen(){return false;}
+  @Override public void render(GuiGraphics g,int mx,int my,float dt){
+   header151(g,title,12);
+   super.render(g,mx,my,dt);
+  }
  }
+
  @Override public void tick(){
-  if(files==null||!section.equals("server"))return;
-  InPlaceServerService104.poll(files.root().toString());
-  String phase=InPlaceServerService104.state().getOrDefault("phase","");
-  boolean available=InPlaceServerService104.canJoin128();
-  if(!phase.equals(phase156)||available!=joinAvailable||serverWorking!=InPlaceServerService104.working()){
-   rebuildWidgets();
-  }
+  if(primary==null)return;
+  InPlaceServerService104.poll(InPlaceServerService104.folder());
+  var state=InPlaceServerService104.snapshot();
+  var control=controls(state);
+  var label=tr(switch(control.primary()){
+   case SELECT -> "choose";
+   case RECOVER -> "recovery_short";
+   case JOIN -> "join_short";
+   case ACTIONS -> "actions";
+   case START -> "start_short";
+  });
+  if(!primary.getMessage().equals(label))primary.setMessage(label);
+  primary.active=control.enabled();
+  more.visible=control.primary()!=ServerView105.PrimaryAction.ACTIONS
+          &&(control.showMore()||control.primary()==ServerView105.PrimaryAction.SELECT);
+  more.active=more.visible;
+  if(overview!=null)primary.setWidth(Math.max(1,overview.width()-(more.visible?58:24)));
  }
- @Override public void removed(){capture();if(files!=null&&document!=null){var storage=files;var before=document;String text=draft;IO.execute(()->{try{storage.remember(before,text);}catch(Exception e){com.fixmer.mared.Mared.LOGGER.warn("[Server156] Could not retain configuration draft",e);}});}}
- @Override public void onClose(){capture();closed=true;open151(previous);}
+
+ @Override public void onClose(){open151(previous);}
  @Override public boolean isPauseScreen(){return false;}
- @Override public void render(GuiGraphics g,int mx,int my,float dt){g.fill(0,0,width,height,panelBackground151());g.drawCenteredString(font,tr(section.equals("server")?"title":section.equals("server_settings156")?"settings":"configs"),width/2,10,0xFFFFFFFF);super.render(g,mx,my,dt);if(section.equals("server")&&files!=null){String target=files.root()+" · "+phase156;g.drawString(font,font.plainSubstrByWidth(target,Math.max(1,width-24)),12,31,0xFFCCD0DC,false);}if(!empty156.isEmpty()){int y=122;for(var line:font.split(Component.literal(empty156),Math.max(1,width-24))){if(y>=height-62)break;g.drawString(font,line,12,y,0xFFCCD0DC,false);y+=font.lineHeight+3;}}String detail=busy?tr("working").getString():status.equals("SAVED_RESTART_REQUIRED")?tr("saved156").getString():status;if(detail.isEmpty()&&section.equals("server")){String actionResult=InPlaceServerService104.result();if(InPlaceServerService104.working())detail=tr("working").getString();else if(!actionResult.isBlank()&&!Set.of("DONE","QUEUED").contains(actionResult))detail=actionResult;}if(detail.isEmpty()&&files!=null&&!section.equals("server"))detail=document==null?files.root().toString()+(section.equals("server")?" · "+InPlaceServerService104.state().getOrDefault("phase",""):""):document.path();g.drawString(font,font.plainSubstrByWidth(detail,Math.max(1,width-24)),12,height-18,0xFFCCD0DC,false);}
- private static final class ValueScreen extends MaredScreen {
-  private final ServerWorkspaceScreen156 parent;private final ConfigValues156.Value value;private EditBox input;private String error="";
-  ValueScreen(ServerWorkspaceScreen156 parent,ConfigValues156.Value value){super(Component.literal(value.key()));this.parent=parent;this.value=value;}
-  @Override protected void init(){input=addRenderableWidget(new EditBox(font,12,50,Math.max(1,width-24),20,title));input.setMaxLength(16384);input.setValue(value.value());addRenderableWidget(Button.builder(tr("apply"),b->{try{parent.draft=ConfigValues156.replace(parent.document.path(),parent.draft,value.key(),input.getValue());minecraft.setScreen(parent);}catch(Exception e){error=Objects.toString(e.getMessage(),"INVALID");}}).bounds(12,height-50,Math.max(1,width-24),20).build());addRenderableWidget(Button.builder(tr("back"),b->onClose()).bounds(12,height-26,Math.max(1,width-24),20).build());}
-  @Override public void onClose(){minecraft.setScreen(parent);}
-  @Override public void render(GuiGraphics g,int mx,int my,float dt){g.fill(0,0,width,height,0xFF151820);g.drawString(font,font.plainSubstrByWidth(value.key(),width-24),12,20,0xFFFFFFFF,false);g.drawString(font,error,12,80,0xFFFF9999,false);super.render(g,mx,my,dt);}
+ @Override public void render(GuiGraphics graphics,int mx,int my,float delta){
+  header151(graphics,title,12);
+  if(overview!=null)renderOverview(graphics,InPlaceServerService104.snapshot());
+  super.render(graphics,mx,my,delta);
+ }
+ private void renderOverview(GuiGraphics g,ServerControl.Snapshot state){
+  var view=state.view();
+  var card=overview;
+  GenesisEditorVisuals.face(g,card,GenesisEditorVisuals.panel(),false);
+  int x=card.x()+12,available=Math.max(1,card.width()-24);
+  String phase=view.phase();
+  int indicator=view.failed()?GenesisEditorVisuals.warn():phase.equals("RUNNING")?GenesisEditorVisuals.success():GenesisEditorVisuals.accent();
+  g.fill(x,card.y()+14,x+5,card.y()+19,indicator);
+  String name=tr("status."+phase).getString();
+  g.drawString(font,font.plainSubstrByWidth(name,Math.max(0,available-13)),x+13,card.y()+12,GenesisEditorVisuals.text(),false);
+  if(!state.folder().isBlank()){
+   String path=com.fixmer.mared.gui2.framework.render.TextUtils.ellipsize(font,state.folder(),available);
+   g.drawString(font,path,x,card.y()+31,GenesisEditorVisuals.dim(),false);
+  }
+  String detail;
+  int detailColor=GenesisEditorVisuals.dim();
+  if(state.working()){
+   detail=tr("operating").getString();
+  }else if(state.waiting()){
+   detail=tr("queued").getString();
+  }else{
+   String error=state.result();
+   if(Set.of("","DONE","QUEUED","REPORT_SAVED").contains(error))error=view.error();
+   if(!error.isBlank()){
+    detail=Component.translatable("mared.server104.error."+ServerView105.hint(error)).getString();
+    detailColor=GenesisEditorVisuals.warn();
+   }else if(state.target()!=null){
+    detail=tr("address",state.target().address()).getString();
+   }else{
+    detail=tr("help."+phase).getString();
+    if(detail.startsWith("mared.server156.help."))detail="";
+   }
+  }
+  int dy=card.y()+49;
+  for(var row:font.split(Component.literal(detail),available)){
+   if(dy>card.y()+72)break;
+   g.drawString(font,row,x,dy,detailColor,false);
+   dy+=font.lineHeight+2;
+  }
  }
 }

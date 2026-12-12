@@ -118,6 +118,9 @@ def restore_menu(w,error,notify,cancel,ask,wait_lifetime=True):
   from .return120 import prepare as prepare_return120
   context120=prepare_return120(w,root)
   if context120:config['return120']=context120
+  if context120 and w.r.get('authMode')=='DEVICE_OFFLINE':
+   from .control73 import device_binding
+   config.update(device_binding(w))
   report(profile,oldroot,code,w.id)
   atomic(root/'channel.key',key,new=True);write(root/'session70',key,config);write(profile/'remote70.marker',key,config)
   profile.rename(root/'generations/client-1');profile=root/'generations/client-1'

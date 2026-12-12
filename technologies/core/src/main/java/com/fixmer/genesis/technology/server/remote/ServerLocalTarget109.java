@@ -1,5 +1,8 @@
 package com.fixmer.genesis.technology.server.remote;
+import java.io.IOException;
 import java.net.*;
+import java.nio.file.*;
+import com.fixmer.genesis.technology.server.firstlaunch.FirstLaunchFiles;
 import java.util.*;
 
 /** Parses the saved endpoint, preserving bare/scoped IPv6. Host ownership compares address bytes,
@@ -26,7 +29,75 @@ public final class ServerLocalTarget109 {
         if(!text.matches("[0-9]{1,5}"))throw new IllegalArgumentException("RETURN109_PORT");
         int p=Integer.parseInt(text);if(p<1||p>65535)throw new IllegalArgumentException("RETURN109_PORT");return p;
     }
-    private static boolean same(InetAddress a,InetAddress b){return Arrays.equals(a.getAddress(),b.getAddress());}
+    private static boolean same(InetAddress a, InetAddress b) {
+        if (!Arrays.equals(a.getAddress(), b.getAddress())) return false;
+        if (a instanceof Inet6Address left && b instanceof Inet6Address right && a.isLinkLocalAddress())
+            return left.getScopeId() == 0 || right.getScopeId() == 0 || left.getScopeId() == right.getScopeId();
+        return true;
+    }
+
+    static boolean wildcard(String bind) {
+        if (bind == null) throw new IllegalArgumentException("RETURN109_ENDPOINT");
+        if (bind.isEmpty()) return true;
+        String host = unbracket(bind);
+        if (!host.equals("0.0.0.0") && host.indexOf(':') < 0) return false;
+        try { return literal(host).isAnyLocalAddress(); }
+        catch (IllegalArgumentException invalid) { return false; }
+    }
+
+    static InetAddress literal(String host) {
+        if (!host.matches("[0-9A-Fa-f.:]+") || host.indexOf(':') < 0 && !host.matches("[0-9.]+"))
+            throw new IllegalArgumentException("RETURN109_ENDPOINT");
+        try { return InetAddress.getByName(host); }
+        catch (UnknownHostException invalid) { throw new IllegalArgumentException("RETURN109_ENDPOINT", invalid); }
+    }
+
+    private static String unbracket(String host) {
+        return host.startsWith("[") && host.endsWith("]") ? host.substring(1, host.length() - 1) : host;
+    }
+
+    static List<InetAddress> localAddresses() throws SocketException {
+        var local = new ArrayList<InetAddress>();
+        var interfaces = NetworkInterface.getNetworkInterfaces();
+        int count = 0;
+        while (interfaces != null && interfaces.hasMoreElements()) {
+            if (++count > 256) throw new SocketException("RETURN109_INTERFACE_LIMIT");
+            var network = interfaces.nextElement();
+            if (!network.isUp()) continue;
+            var addresses = network.getInetAddresses();
+            while (addresses.hasMoreElements()) {
+                if (local.size() >= 1024) throw new SocketException("RETURN109_ADDRESS_LIMIT");
+                local.add(addresses.nextElement());
+            }
+        }
+        return local;
+    }
+
+    public static Result match(Endpoint requested, InetSocketAddress socket, String bind, int port) throws IOException {
+        if (requested == null && socket == null) return Result.HOST_UNRESOLVED;
+        int requestedPort = socket == null ? requested.port() : socket.getPort();
+        if (requestedPort != port) return Result.PORT_MISMATCH;
+        List<InetAddress> targets;
+        if (socket != null) {
+            if (socket.isUnresolved()) return Result.HOST_UNRESOLVED;
+            targets = List.of(socket.getAddress());
+        } else {
+            try { targets = List.of(InetAddress.getAllByName(requested.host())); }
+            catch (UnknownHostException unknown) { return Result.HOST_UNRESOLVED; }
+        }
+        var binds = bind.isEmpty() ? List.<InetAddress>of() : List.of(InetAddress.getAllByName(unbracket(bind)));
+        return evaluate(requestedPort, port, targets, localAddresses(), binds, bind.isEmpty());
+    }
+
+    /** Endpoint in a non-managed folder, only for callers inspecting the next startup settings. */
+    public static Result configured(Path server, Endpoint requested, InetSocketAddress socket) throws IOException {
+        Path file = FirstLaunchFiles.safe(server.resolve("server.properties"));
+        if (!Files.isRegularFile(file) || Files.size(file) > 1024 * 1024) return Result.NO_PROPERTIES;
+        Properties properties = new Properties();
+        try (var reader = Files.newBufferedReader(file)) { properties.load(reader); }
+        return match(requested, socket, properties.getProperty("server-ip", "").trim(),
+                port(properties.getProperty("server-port", "25565")));
+    }
     public static Result evaluate(int requestedPort,int serverPort,List<InetAddress> targets,List<InetAddress> local,List<InetAddress> binds,boolean defaultBind){
         if(requestedPort!=serverPort)return Result.PORT_MISMATCH;
         if(targets.isEmpty())return Result.HOST_UNRESOLVED;

@@ -3,8 +3,8 @@ import com.fixmer.genesis.technology.server.firstlaunch.*;import com.fixmer.gene
 import java.nio.file.*;import java.nio.channels.*;import java.security.*;import java.security.spec.*;import java.util.*;
 /** A local installation key; private bytes never enter protocol fields or logs. */
 public final class DeviceKey153 {
- private final PrivateKey secret;private final PublicKey publicKey;
- private DeviceKey153(PrivateKey secret,PublicKey publicKey){this.secret=secret;this.publicKey=publicKey;}
+ private final PrivateKey secret;private final PublicKey publicKey;private final String fingerprint;
+ private DeviceKey153(PrivateKey secret,PublicKey publicKey){this.secret=secret;this.publicKey=publicKey;this.fingerprint=FirstLaunchFiles.sha(publicKey.getEncoded());}
  public static DeviceKey153 load(Path directory)throws Exception{
   Files.createDirectories(FirstLaunchFiles.safe(directory));Path guard=FirstLaunchFiles.safe(directory.resolve("device153.lock"));
   try(var channel=FileChannel.open(guard,StandardOpenOption.CREATE,StandardOpenOption.WRITE,LinkOption.NOFOLLOW_LINKS);var lock=channel.tryLock()){
@@ -15,6 +15,24 @@ public final class DeviceKey153 {
   }
  }
  public String publicEncoded(){return Base64.getEncoder().encodeToString(publicKey.getEncoded());}
- public String fingerprint(){return FirstLaunchFiles.sha(publicKey.getEncoded());}
+ public static DeviceKey153 find(Path directory,String fingerprint)throws Exception{
+  try(var entries=Files.list(FirstLaunchFiles.safe(directory))){
+   for(Path entry:entries.limit(4096).toList()){
+    if(!entry.getFileName().toString().matches("[a-f0-9]{64}"))continue;
+    Path path=entry.resolve("device153.key");
+    if(!Files.isRegularFile(path,LinkOption.NOFOLLOW_LINKS))continue;
+    Map<String,String> keys;
+    try{
+     keys=ControlWire73.decode(FirstLaunchFiles.read(path,4096));
+     var encoded=keys.get("public");
+     if(encoded==null||!FirstLaunchFiles.sha(Base64.getDecoder().decode(encoded)).equals(fingerprint))continue;
+    }catch(java.io.IOException|IllegalArgumentException unrelated){continue;}
+    var key=load(entry);
+    if(key.fingerprint().equals(fingerprint))return key;
+   }
+  }
+  throw new java.io.IOException("AUTH153_KEY_MISSING");
+ }
+ public String fingerprint(){return fingerprint;}
  public String sign(String challenge)throws Exception{byte[] bytes=Base64.getDecoder().decode(challenge);if(bytes.length<16||bytes.length>1024)throw new IllegalArgumentException("AUTH153_CHALLENGE");var signature=Signature.getInstance("Ed25519");signature.initSign(secret);signature.update(bytes);return Base64.getEncoder().encodeToString(signature.sign());}
 }

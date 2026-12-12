@@ -59,7 +59,7 @@ public final class ServerUpdateScreen115 extends MaredScreen {
         if(working||reviewed!=plan||!plan.server().toString().equals(selected))return;
         working=true;notice="";var ticket=ServerReturnClient108.begin(UUID.randomUUID());InPlaceServerService104.folder(selected);
         Thread t=new Thread(()->{UUID queued=null;boolean local=false;Exception error=null;
-            try{if(ticket!=null)try{local=ServerReturnClient108.matchesLocal(ticket,plan.server());}catch(Exception targetUnknown){com.fixmer.mared.Mared.LOGGER.warn("[Genesis server115] Could not verify local reconnect target",targetUnknown);}queued=ServerUpdate115.submit(plan);}catch(Exception failed){error=failed;}
+            try{if(ticket!=null)try{local=ServerReturnClient108.matchesRunning(ticket,plan.server(),plan.run(),plan.generation());}catch(Exception targetUnknown){com.fixmer.mared.Mared.LOGGER.warn("[Genesis server115] Could not verify local reconnect target",targetUnknown);}queued=ServerUpdate115.submit(plan);}catch(Exception failed){error=failed;}
             var request=queued;boolean reconnect=local&&request!=null;var failure=error;
             Minecraft.getInstance().execute(()->{working=false;if(ticket!=null)ServerReturnClient108.answer(ticket.id(),reconnect);
                 if(failure!=null){failed(failure);reviewed=null;}else{notice="QUEUED";reviewed=null;if(minecraft.screen==this)minecraft.setScreen(new InPlaceServerScreen104(previous,true));}

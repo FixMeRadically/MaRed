@@ -1,12 +1,12 @@
 """Real files/HMAC/changed-JAR recovery. Job, clock and READY are explicit fixtures; no Minecraft/Windows certification."""
 from pathlib import Path
-import sys,unittest,tempfile,zipfile,uuid,contextlib
+import sys,unittest,tempfile,zipfile,uuid,contextlib,json
 from unittest.mock import patch,Mock
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'tools'))
 from first58.changes104 import Changes104
 from first58.inplace104 import Owner104,root_for,current,request,lease
 from first58.bridge67 import read,write
-from first58.common import inventory
+from first58.common import inventory,inventory_digest
 
 def jar(p,body=b'v1',marker=False):
  with zipfile.ZipFile(p,'w') as z:
@@ -26,6 +26,26 @@ class Changes(unittest.TestCase):
   old=self.a.read_bytes();fixture_stage120(self.c,{'a.jar':self.b,'new.jar':self.b});self.a.write_bytes(self.b.read_bytes());self.c.restore();self.assertEqual(self.a.read_bytes(),old);self.assertFalse((self.server/'mods/new.jar').exists())
  def test_apply_idempotent(self):fixture_stage120(self.c,{'a.jar':self.b});self.c.apply();self.c.apply();self.c.finish(True);self.assertIsNone(self.c.load())
  def test_same_bytes_no_journal(self):self.assertIsNone(fixture_stage120(self.c,{'a.jar':self.a}));self.assertIsNone(self.c.load())
+ def test_only_completed_owned_payloads_are_discarded(self):
+  fixture_stage120(self.c,{'a.jar':self.b})
+  record,_,folder=self.c.load()
+  self.c.discard_payloads(record['id'],record['plan'],'COMMITTED')
+  self.assertTrue((folder/'before/a.jar').is_file())
+  self.c.apply()
+  self.c.finish(True)
+  extra=folder/'before/unrelated.jar'
+  extra.write_bytes(b'user file')
+  self.c.discard_payloads(record['id'],record['plan'],'COMMITTED')
+  self.assertTrue(extra.is_file())
+  self.assertTrue((folder/'before/a.jar').is_file())
+  self.assertFalse((folder/'after').exists())
+  extra.unlink()
+  self.c.discard_payloads(record['id'],record['plan'],'COMMITTED')
+  self.c.discard_payloads(record['id'],record['plan'],'COMMITTED')
+  self.assertFalse((folder/'before').exists())
+  self.assertTrue((folder/'plan.json').is_file())
+  self.assertEqual((folder/'result104').read_bytes(),b'COMMITTED\n')
+  self.assertEqual(self.a.read_bytes(),self.b.read_bytes())
  def test_pending_rejected(self):
   fixture_stage120(self.c,{'a.jar':self.b})
   with self.assertRaisesRegex(ValueError,'PENDING'):fixture_stage120(self.c,{'a.jar':self.b})
@@ -210,13 +230,15 @@ class Owner(Changes):
   from first58.folder118 import recover118
   mods=inventory(self.server)
   binding=self.root/'rollout118.binding'
-  write(binding,self.key,dict(schema='118',run=self.o.run,label='next',priorLabel='prior',
-   release='new-release',priorRelease='old-release',oldInventory=mods,newInventory=mods))
-  for phase,label,release in [('ACTIVE_UPDATED','next','new-release'),('INTERRUPTED','prior','old-release')]:
+  data=dict(schema='118',run=self.o.run,label='next',priorLabel='prior',
+   release='new-release',priorRelease='old-release',oldInventory=mods,newInventory=mods,client='a'*64,server='b'*64)
+  write(binding,self.key,data)
+  for phase,label,release,decision in [('ACTIVE_UPDATED','next','new-release','KEEP_TARGET'),('INTERRUPTED','prior','old-release','RESTORE_PRIOR')]:
    with self.subTest(phase=phase):
     write(self.root/'rollout118',self.key,dict(schema='118',run=self.o.run,label='next',
-     phase=phase,binding=sha(binding,16384)))
-    with patch('first58.folder118.base.core',return_value={'release':release}) as core,patch('first58.folder118.policy',return_value={'before':{},'after':{}}):
+     phase=phase,binding=sha(binding,16384),serial='1'))
+    info={'release':release,'client':data['client'],'server':data['server'],'files':[]}
+    with patch('first58.folder118.base.core',side_effect=[{'action':decision,'binding':data,'round':'none'},info]) as core,patch('first58.folder118.policy',return_value={'before':{},'after':{}}):
      recover118(self.app,self.server,'java')
     self.assertEqual(core.call_args.args[3],self.root/'releases'/label)
     self.assertEqual(read(self.root/'publication75',self.key)['label'],label)
@@ -283,6 +305,18 @@ class Owner(Changes):
  def test_unknown_exit_reports_failure(self):
   self.o.bootstrap=Mock();self.o.start_game=lambda:self.job(rootExited=True,active=0,exitCode=7);self.o.run_loop();self.assertEqual(self.o.phase,'FAILED')
 
+ def test_failed_trial_return_preserves_recovery_status_and_stops_restart(self):
+  self.o.request_id=str(uuid.uuid4())
+  self.o.busy=True
+  self.o.restore_trial=Mock(side_effect=ValueError('TRIAL171_RETURN_INVENTORY'))
+  with patch('first58.inplace104.trial171.running',return_value=True):
+   self.assertFalse(self.o.return_trial_if_needed())
+  signed=read(self.root/'state104',self.key)
+  self.assertEqual(signed['phase'],'RECOVERY_REQUIRED')
+  self.assertEqual(signed['error'],'TRIAL171_RETURN_INVENTORY')
+  self.assertEqual(signed['requestResult'],'FAILED')
+  self.assertEqual(signed['busy'],'false')
+
 class Configuration(unittest.TestCase):
  def setUp(self):
   self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup);self.server=Path(self.tmp.name);self.java=self.server/'java.exe';self.java.write_bytes(b'fixture');(self.server/'eula.txt').write_text('eula=true\n');self.runtime('21.1.264')
@@ -292,8 +326,8 @@ class Configuration(unittest.TestCase):
  def runtime(self,version):
   p=self.server/'libraries/net/neoforged/neoforge'/version/'win_args.txt';p.parent.mkdir(parents=True);p.write_text('--launchTarget neoforgeserver');return p
  def configure(self):
-  from first58.inplace104 import config
-  return config(self.server,self.java)
+  from first58 import inplace104
+  with patch.object(inplace104.sys,'platform','win32'):return inplace104.config(self.server,self.java)
  def test_single_installed_runtime_detected(self):self.assertEqual(self.configure()['neoforge'],'21.1.264')
  def test_multiple_versions_use_existing_run_bat_reference(self):
   self.runtime('21.1.263');(self.server/'run.bat').write_text('java @user_jvm_args.txt @libraries/net/neoforged/neoforge/21.1.264/win_args.txt %*');self.assertEqual(self.configure()['neoforge'],'21.1.264')
@@ -372,5 +406,146 @@ class CompletedRolloutShutdown(unittest.TestCase):
   self.rollout.fresh.return_value=False
   self.rollout.finish_completed()
   self.rollout.finish.assert_called_once_with()
+
+
+class AutomaticCommitConfirmation(unittest.TestCase):
+ def fixture(self):
+  from first58.folder118 import FolderRollout118
+  rollout=FolderRollout118.__new__(FolderRollout118)
+  rollout.pending={}
+  rollout.state={'round':'signed-round'}
+  rollout.o=Mock()
+  rollout.verify_pending=Mock()
+  rollout.command=Mock()
+  rollout.command_outcome=Mock(return_value='')
+  rollout.event=Mock()
+  return rollout
+
+ def test_retries_are_bound_to_the_same_round_with_a_terminal_error(self):
+  rollout=self.fixture()
+  with patch('first58.folder118.time.monotonic') as clock:
+   for instant in (0,1,2,3,5,7,9,13,22,23,32,33,70):
+    clock.return_value=instant
+    rollout.confirm_automatic_commit(instant)
+  self.assertEqual(rollout.command.call_count,5)
+  self.assertEqual(rollout.verify_pending.call_count,5)
+  self.assertTrue(all(call.args==('COMMIT','signed-round') for call in rollout.command.call_args_list))
+  self.assertEqual(rollout.pending['autoCommitError'],'FOLDER118_COMMIT_UNCONFIRMED')
+  rollout.state={'round':'different-signed-round'}
+  with self.assertRaisesRegex(ValueError,'FOLDER118_ROUND_CHANGED'):
+   rollout.confirm_automatic_commit(90)
+
+ def test_definitive_refusal_stops_repeating_verification(self):
+  rollout=self.fixture()
+  rollout.confirm_automatic_commit(0)
+  rollout.command_outcome.return_value='CONTROL73_COMMIT_ARTIFACT_CHANGED'
+  rollout.confirm_automatic_commit(1)
+  rollout.confirm_automatic_commit(60)
+  rollout.verify_pending.assert_called_once()
+  rollout.command.assert_called_once()
+  rollout.event.assert_called_once_with('PREPARED',commitError='CONTROL73_COMMIT_ARTIFACT_CHANGED',commitRequest='')
+
+ def test_autonomous_retry_uses_only_a_signed_transient_result_after_normal_attempts(self):
+  rollout=self.fixture()
+  rollout.pending['autonomous']=True
+  rollout.command_outcome.return_value='CONTROL73_COMMIT_IO_RETRY'
+  with patch('first58.folder118.time.monotonic') as clock:
+   for instant in (0,3,7,13,23,31,47,77,107,137,147):
+    clock.return_value=instant
+    rollout.confirm_automatic_commit(instant)
+  self.assertEqual(rollout.command.call_count,10)
+  self.assertTrue(all(call.args==('COMMIT','signed-round') for call in rollout.command.call_args_list))
+  self.assertEqual(rollout.pending['autoCommitError'],'CONTROL73_COMMIT_IO_RETRY')
+
+ def test_manual_commit_checks_current_round_and_retries_a_busy_publisher(self):
+  with tempfile.TemporaryDirectory() as temp:
+   rollout=self.fixture()
+   rollout.root=Path(temp)
+   active=rollout.root/'control73/active73'
+   active.parent.mkdir()
+   active.touch()
+   rollout.fence=rollout.cancel_request=rollout.state=None
+   rollout.pending=dict(label='release-1',autoCommit=False,info=dict(release='release-id',client='digest'))
+   rollout.o.request_id='outer-request'
+   rollout.tool=Mock(return_value=dict(phase='PREPARING',round='signed-round',release='release-id',client='digest'))
+   with patch('first58.folder118.time.monotonic',return_value=0):rollout.handle('COMMIT','release-1')
+   self.assertEqual(rollout.pending['resumeRequest'],'outer-request')
+   rollout.command_outcome.return_value='CONTROL73_COMMIT_BUSY'
+   rollout.confirm_automatic_commit(3)
+   self.assertEqual(rollout.command.call_count,2)
+   self.assertTrue(all(call.args==('COMMIT','signed-round') for call in rollout.command.call_args_list))
+
+ def test_successful_command_receipt_cannot_activate_the_release(self):
+  rollout=self.fixture()
+  with patch('first58.folder118.time.monotonic',return_value=0):
+   rollout.confirm_automatic_commit(0)
+  rollout.command_outcome.return_value='CONTROL73_COMMIT_COMMITTED'
+  rollout.confirm_automatic_commit(7)
+  rollout.confirm_automatic_commit(12)
+  rollout.command.assert_called_once()
+  self.assertEqual(rollout.pending['autoCommitError'],'FOLDER118_COMMIT_UNCONFIRMED')
+
+ def test_outcome_requires_same_request_and_round(self):
+  from first58.folder118 import FolderRollout118
+  with tempfile.TemporaryDirectory() as temp:
+   rollout=self.fixture()
+   rollout.o.channel=Path(temp)
+   rollout.o.generation=1
+   rollout.key=b'k'*32
+   fields=dict(schema='74',generation='1',run=str(uuid.uuid4()),inventory='a'*64,sequence='1',
+               request=str(uuid.uuid4()),label='release-1',round=str(uuid.uuid4()))
+   code='CONTROL73_COMMIT_COMMITTED'
+   path=rollout.o.channel/'server-1.commit-result'
+   def outcome():
+    return FolderRollout118.command_outcome(rollout,fields,'commit-result',{code},round_bound=True)
+   for field in ('request','round'):
+    write(path,rollout.key,dict(fields,result=code)|{field:str(uuid.uuid4())})
+    self.assertEqual(outcome(),'')
+   write(path,rollout.key,dict(fields,result=code))
+   self.assertEqual(outcome(),code)
+
+
+class IdlePublicationBaseline(unittest.TestCase):
+ def test_missing_mod_is_only_diagnosed_and_idle_retries_are_bounded(self):
+  from first58.folder118 import FolderRollout118
+  with tempfile.TemporaryDirectory() as temp:
+   root=Path(temp)
+   (root/'logs').mkdir()
+   key=b'k'*32
+   server=root/'server'
+   (server/'mods').mkdir(parents=True)
+   (server/'mods/retained.jar').write_bytes(b'current')
+   rollout=FolderRollout118.__new__(FolderRollout118)
+   rollout.root=root;rollout.key=key;rollout.pending=None
+   rollout.baseline_binding=rollout.baseline_probe=None
+   rollout.baseline_retry_at=0;rollout.baseline_error=''
+   rollout.o=Mock(server=server,run=str(uuid.uuid4()),error='')
+   release=str(uuid.uuid4())
+   write(root/'publication75',key,dict(schema='75',run=rollout.o.run,label='first',release=release))
+   rollout.tool=Mock(return_value=dict(release=release))
+   retained={'retained.jar':'a'*64}
+   expected=dict(retained,**{'manual-removed.jar':'b'*64})
+   rollout.o.expected=inventory_digest(retained)
+   with patch('first58.folder118.policy',return_value={'before':retained,'after':expected}) as policy, \
+        patch('first58.folder118.time.monotonic') as clock:
+    for instant in (0,1,2,3,10,29,30):
+     clock.return_value=instant
+     rollout.check_idle_baseline()
+    self.assertEqual(policy.call_count,2)
+    self.assertEqual(rollout.o.error,'FOLDER118_BASELINE_RUNTIME_CHANGED')
+    self.assertIsNone(rollout.baseline_binding)
+    self.assertEqual(json.loads((root/'logs/baseline118.json').read_text())['missing'],['manual-removed.jar'])
+    self.assertEqual(sorted(p.name for p in (server/'mods').iterdir()),['retained.jar'])
+    policy.return_value={'before':expected,'after':expected}
+    clock.return_value=60
+    rollout.check_idle_baseline()
+    self.assertEqual(rollout.o.error,'FOLDER118_BASELINE_RUNTIME_CHANGED')
+    self.assertTrue(json.loads((root/'logs/baseline118.json').read_text())['runningChanged'])
+    rollout.o.expected=inventory_digest(expected)
+    clock.return_value=61
+    rollout.check_idle_baseline()
+    self.assertEqual(rollout.baseline_binding,('first',release,inventory_digest(expected)))
+    self.assertEqual(rollout.o.error,'')
+    self.assertFalse((root/'logs/baseline118.json').exists())
 
 if __name__=='__main__':unittest.main()

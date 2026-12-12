@@ -1,77 +1,66 @@
 package com.fixmer.mared.handbook;
 
+import com.fixmer.mared.commands.handbook.MaredCommandsHandbookData;
+import com.fixmer.mared.handbook.providers.MaredEventsHandbookData;
+import com.fixmer.mared.handbook.providers.MaredKeybindsHandbookData;
+import com.fixmer.mared.handbook.providers.MaredSyntaxHandbookData;
+import com.fixmer.mared.handbook.providers.MaredUiMetaHandbookData;
+import com.fixmer.mared.handbook.providers.MaredVariablesHandbookData;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Реестр провайдеров руководства.
- *
- * Сейчас есть только один — "commands" (MaredCommandsHandbookData).
- * Но архитектура готова к тому, что для каждой вкладки будет свой.
- */
+/** Registry for built-in and extension handbook providers, in registration order. */
 public final class MaredHandbookRegistry {
+    private static final Map<String, MaredHandbookData> providers = new LinkedHashMap<>();
+    private static boolean bootstrapped;
 
     private MaredHandbookRegistry() {}
 
-    private static final Map<String, MaredHandbookData> PROVIDERS =
-        new LinkedHashMap<>(4);
-
-    private static boolean bootstrapped = false;
-
-    // ============================================================
-    //  Регистрация
-    // ============================================================
-
-    public static void bootstrap() {
+    public static synchronized void bootstrap() {
         if (bootstrapped) return;
+        var defaults = List.of(new MaredCommandsHandbookData(), new MaredSyntaxHandbookData(),
+            new MaredVariablesHandbookData(), new MaredEventsHandbookData(),
+            new MaredKeybindsHandbookData(), new MaredUiMetaHandbookData());
+        for (var provider : defaults) providers.putIfAbsent(provider.id(), provider);
         bootstrapped = true;
-
-        register(new com.fixmer.mared.commands.handbook.MaredCommandsHandbookData());
-        register(new com.fixmer.mared.handbook.providers.MaredSyntaxHandbookData());
-        register(new com.fixmer.mared.handbook.providers.MaredVariablesHandbookData());
-        register(new com.fixmer.mared.handbook.providers.MaredEventsHandbookData());
-        register(new com.fixmer.mared.handbook.providers.MaredKeybindsHandbookData());
-        register(new com.fixmer.mared.handbook.providers.MaredUiMetaHandbookData());
     }
 
     public static void register(MaredHandbookData provider) {
-        if (provider == null || provider.id() == null) return;
-        PROVIDERS.put(provider.id(), provider);
+        if (provider == null) return;
+        String id = provider.id();
+        if (id == null) return;
+        synchronized (MaredHandbookRegistry.class) {
+            providers.put(id, provider);
+        }
     }
 
-    public static void reset() {
-        PROVIDERS.clear();
+    public static synchronized void reset() {
+        providers.clear();
         bootstrapped = false;
     }
 
-    // ============================================================
-    //  Доступ
-    // ============================================================
-
-    public static MaredHandbookData get(String id) {
+    public static synchronized MaredHandbookData get(String id) {
         bootstrap();
-        return PROVIDERS.get(id);
+        return providers.get(id);
     }
 
-    public static List<MaredHandbookData> all() {
+    public static synchronized List<MaredHandbookData> all() {
         bootstrap();
-        return new ArrayList<>(PROVIDERS.values());
+        return new ArrayList<>(providers.values());
     }
 
-    public static List<String> ids() {
+    public static synchronized List<String> ids() {
         bootstrap();
-        return new ArrayList<>(PROVIDERS.keySet());
+        return new ArrayList<>(providers.keySet());
     }
 
-    /** Данные для вкладки "commands" (основной провайдер). */
-    public static MaredHandbookData commands() {
-        return get("commands");
-    }
+    public static MaredHandbookData commands() { return get("commands"); }
 
-    public static Map<String, MaredHandbookData> raw() {
-        return Collections.unmodifiableMap(PROVIDERS);
+    public static synchronized Map<String, MaredHandbookData> raw() {
+        return Collections.unmodifiableMap(new LinkedHashMap<>(providers));
     }
 }

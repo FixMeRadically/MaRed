@@ -3,6 +3,7 @@ package com.fixmer.mared.technology.server.firstlaunch;
 import com.fixmer.genesis.technology.server.remote.RemoteSession70;
 import com.fixmer.mared.Mared;
 import com.fixmer.mared.mixin.FirstLaunchConnectAccessor58;
+import com.fixmer.mared.technology.permissions.MaopClient153;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.*;
 import net.minecraft.client.multiplayer.ServerData;
@@ -22,21 +23,43 @@ public final class RemoteClient70 {
     private static final ScheduledExecutorService IO=Executors.newSingleThreadScheduledExecutor(r->{var t=new Thread(r,"Genesis-remote70-client");t.setDaemon(true);return t;});
     private static String authNonce89="";private static volatile boolean runtime73;public static boolean ready73(){return runtime73&&!failed;}
     private static volatile RemoteSession70 session;private static volatile boolean failed,starting,joining,worldReported,framePending;private static volatile long sequence;private static long focusDeadline, connectDeadline;private static volatile UUID request=new UUID(0,0);
+    private static volatile String joinAddress;
+    private static ServerData joinTarget;
+    private static long deviceDeadline;
+    public static String rolloutDevice(ServerData target){
+        var current=session;
+        return joinTarget!=null&&joinTarget==target&&current!=null?current.rolloutDevice():"";
+    }
     private RemoteClient70(){}
     private static void fail(){failed=true;Mared.LOGGER.warn("[Genesis remote70] Client suspended; no automatic install or new connection");try{if(session!=null)session.status("ERROR",sequence,request);}catch(Exception ignored){}}
     @SubscribeEvent public static void tick(ClientTickEvent.Post event){
         if(System.getenv("GENESIS_REMOTE70_ROOT")==null)return;Minecraft mc=Minecraft.getInstance();
-        if(!starting){starting=true;List<Path> paths=FirstLaunchServer58.loaded();String game=FirstLaunchServer58.version("minecraft"),neo=FirstLaunchServer58.version("neoforge");IO.execute(()->{try{session=RemoteSession70.open(System.getenv());session.verifyRuntime(paths,game,neo);runtime73=true;session.status("READY",0,new UUID(0,0));IO.scheduleWithFixedDelay(RemoteClient70::poll,250,250,TimeUnit.MILLISECONDS);}catch(Exception bad){fail();}});}
+        if(!starting){starting=true;List<Path> paths=FirstLaunchServer58.loaded();String game=FirstLaunchServer58.version("minecraft"),neo=FirstLaunchServer58.version("neoforge");IO.execute(()->{try{session=RemoteSession70.open(System.getenv());session.verifyRuntime(paths,game,neo);joinAddress=session.joinAddress(com.fixmer.mared.technology.server.setup.RemoteService69.root());runtime73=true;session.status("READY",0,new UUID(0,0));IO.scheduleWithFixedDelay(RemoteClient70::poll,250,250,TimeUnit.MILLISECONDS);}catch(Exception bad){fail();}});}
         if(session==null||failed)return;
-        if(joining&&mc.player!=null&&mc.level!=null&&mc.getCurrentServer()!=null&&mc.getCurrentServer().ip.equals(session.address())&&mc.player.getUUID().equals(session.account())&&!worldReported){joining=false;framePending=true;}
-        if(joining&&mc.screen instanceof ConnectScreen connect&&System.nanoTime()>=connectDeadline){
-            Mared.LOGGER.warn("[Genesis remote70] Connection attempt timed out at {}",session.address());
-            cancelConnect(mc,connect);
+        if(joining&&inJoinWorld(mc)&&!worldReported){
             joining=false;
-            long seq=sequence;UUID nonce=request;
-            IO.execute(()->{try{session.status("JOIN_FAILED",seq,nonce);}catch(Exception bad){fail();}});
+            framePending=true;
+            deviceDeadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(35);
         }
-        if(joining&&mc.screen instanceof DisconnectedScreen){joining=false;IO.execute(()->{try{session.status("JOIN_FAILED",sequence,request);}catch(Exception bad){fail();}});}
+        if(framePending&&!inJoinWorld(mc))joinFailed("JOIN_FAILED");
+        else if(framePending&&!session.rolloutDevice().isEmpty()&&System.nanoTime()>=deviceDeadline)
+            joinFailed("DEVICE_JOIN_REFUSED");
+        if(joining&&mc.screen instanceof ConnectScreen connect&&System.nanoTime()>=connectDeadline){
+            Mared.LOGGER.warn("[Genesis remote70] Connection attempt timed out at {}",joinAddress);
+            cancelConnect(mc,connect);
+            joinFailed("JOIN_FAILED");
+        }
+        if(joining&&mc.screen instanceof DisconnectedScreen)joinFailed("JOIN_FAILED");
+    }
+    private static void joinFailed(String reason){
+        joining=false;
+        framePending=false;
+        long seq=sequence;UUID nonce=request;
+        IO.execute(()->{try{if(seq==sequence&&nonce.equals(request))session.status(reason,seq,nonce);}catch(Exception bad){fail();}});
+    }
+    private static boolean inJoinWorld(Minecraft mc) {
+        return joinTarget != null && mc.getCurrentServer() == joinTarget && mc.level != null && mc.player != null
+                && mc.player.getUUID().equals(session.account());
     }
     private static void poll(){
         if(session==null||failed)return;
@@ -53,12 +76,14 @@ public final class RemoteClient70 {
         if(action.equals("RETURN_DENIED")||action.equals("RETURN_JOIN")&&!session.returnJoinAllowed120()){session.cancelReturn120();IO.execute(()->{try{session.status("JOIN_FAILED",seq,nonce);}catch(Exception bad){fail();}});return;}
         if(action.equals("CANCEL")){session.cancelReturn120();
             if(mc.screen instanceof ConnectScreen connect)cancelConnect(mc,connect);
-            joining=false;framePending=false;IO.execute(()->{try{session.status("CANCELLED",seq,nonce);}catch(Exception bad){fail();}});return;
+            joining=false;framePending=false;joinTarget=null;IO.execute(()->{try{session.status("CANCELLED",seq,nonce);}catch(Exception bad){fail();}});return;
         }
         if(session.returning119()&&!action.equals("RETURN_JOIN")){fail();return;}
         if(mc.player!=null||mc.getConnection()!=null||mc.screen instanceof ConnectScreen){IO.execute(()->{try{session.status("JOIN_BUSY",seq,nonce);}catch(Exception bad){fail();}});return;}
         joining=true;worldReported=false;framePending=false;connectDeadline=System.nanoTime()+20_000_000_000L;
-        try{com.fixmer.mared.technology.server.setup.BootstrapHooks76.direct(()->ConnectScreen.startConnecting(new TitleScreen(),mc,ServerAddress.parseString(session.address()),new ServerData("Genesis remote update",session.address(),ServerData.Type.OTHER),false,null));IO.execute(()->{try{session.status("JOINING",seq,nonce);}catch(Exception bad){fail();}});}catch(Exception bad){joining=false;fail();}
+        var target = new ServerData("Genesis remote update", joinAddress, ServerData.Type.OTHER);
+        joinTarget = target;
+        try{com.fixmer.mared.technology.server.setup.BootstrapHooks76.direct(()->ConnectScreen.startConnecting(new TitleScreen(),mc,ServerAddress.parseString(joinAddress),target,false,null));IO.execute(()->{try{session.status("JOINING",seq,nonce);}catch(Exception bad){fail();}});}catch(Exception bad){joining=false;joinTarget=null;fail();}
     }
     private static void cancelConnect(Minecraft mc,ConnectScreen connect){
         var accessor=(FirstLaunchConnectAccessor58)(Object)connect;
@@ -78,7 +103,9 @@ public final class RemoteClient70 {
             }
         }
         if(!failed&&session!=null&&session.returning119()&&!session.returnJoinActive120()&&!worldReported&&RemoteReturn119.menuFrame()){worldReported=true;IO.execute(()->{try{session.status("MENU_FRAME_READY",sequence,request);}catch(Exception bad){fail();}});return;}
-        if(!framePending||failed||session==null||session.returning119()&&!session.returnJoinActive120())return;Minecraft mc=Minecraft.getInstance();if(mc.player==null||mc.level==null||mc.getCurrentServer()==null||!mc.getCurrentServer().ip.equals(session.address())||!mc.player.getUUID().equals(session.account())){framePending=false;return;}if(mc.getOverlay()!=null||mc.screen instanceof net.minecraft.client.gui.screens.ReceivingLevelScreen||mc.screen instanceof ConnectScreen)return;framePending=false;worldReported=true;if(session.returning119()&&session.returnJoinActive120())RemoteReturn120.connected();long seq=sequence;UUID nonce=request;
+        if(!framePending||failed||session==null||session.returning119()&&!session.returnJoinActive120())return;Minecraft mc=Minecraft.getInstance();if(!inJoinWorld(mc)){joinFailed("JOIN_FAILED");return;}if(mc.getOverlay()!=null||mc.screen instanceof net.minecraft.client.gui.screens.ReceivingLevelScreen||mc.screen instanceof ConnectScreen)return;
+        if(!session.rolloutDevice().isEmpty()&&!MaopClient153.readyForRollout(session.rolloutDevice(),session.rolloutSigner()))return;
+        framePending=false;worldReported=true;if(session.returning119()&&session.returnJoinActive120())RemoteReturn120.connected();long seq=sequence;UUID nonce=request;
         IO.execute(()->{try{if(seq==sequence&&nonce.equals(request))session.status("WORLD_FRAME_READY",seq,nonce);}catch(Exception bad){fail();}});
     }
 }

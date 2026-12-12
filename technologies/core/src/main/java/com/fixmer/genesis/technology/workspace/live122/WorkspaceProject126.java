@@ -29,8 +29,8 @@ public final class WorkspaceProject126 {
             if(e.getKey().equals("gradlew")||e.getKey().equals("gradlew.bat"))continue;
             try{WorkspacePolicy121.path(e.getKey());}catch(IllegalArgumentException ignored){continue;}
             if(e.getValue().codePointCount(0,e.getValue().length())>16384)continue;
-            result.put(e.getKey(),e.getValue().replace("neo_version=21.1.235","neo_version=21.1.264").replace("21.1.235, matching MaRed","21.1.264, matching MaRed"));
-        }result.put("GENESIS-MDK.md","# Shared NeoForge mod\n\nCreated from the bundled official NeoForge MDK snapshot.\nUse Workspace review to approve files, then Build / publish. Leave Gradle Wrapper blank to use the bundled wrapper. JDK 21 is required; the first build may download dependencies.\n\nThis is a text-only shared project. Shell launchers and the binary wrapper are provided separately by the client build tools; they are not shared source files. NeoForge baseline: 21.1.264.\n");return Map.copyOf(result);
+            result.put(e.getKey(),e.getValue());
+        }result.put("GENESIS-MDK.md","# Shared NeoForge mod\n\nCreated from the bundled official NeoForge MDK snapshot.\nUse Workspace review to approve files, then Build / publish. Leave Gradle Wrapper blank to use the bundled wrapper. JDK 21 is required; the first build may download dependencies.\n\nThis is a text-only shared project. The client build tools supply the launch scripts and binary wrapper. NeoForge: "+NeoForgeProjectTemplate.NEOFORGE_VERSION+".\n");return Map.copyOf(result);
     }
     private static void valid(Map<String,String> files){
         if(files.size()>64)throw new IllegalArgumentException("LIMIT");var seen=new HashSet<String>();long total=0;

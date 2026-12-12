@@ -6,9 +6,9 @@ from .diagnostics63 import PilotFailure
 def run_cover(operation,profile=None,stop_message=None):
  import tkinter as tk
  from tkinter import messagebox
- root=tk.Tk();root.title('Genesis');root.withdraw();root.configure(bg='#050510')
- canvas=tk.Canvas(root,bg='#050510',highlightthickness=0);canvas.pack(fill='both',expand=True)
- painter=CorePainter(profile)
+ root=tk.Tk();root.title('MaRed');root.withdraw();root.configure(bg=CorePainter.BACKGROUND)
+ canvas=tk.Canvas(root,bg=CorePainter.BACKGROUND,highlightthickness=0);canvas.pack(fill='both',expand=True)
+ painter=CorePainter(minimizable=stop_message is not None)
  updates=queue.Queue();cancel=threading.Event();done=threading.Event();state={'message':'Genesis','visible':False,'failure':None,'started':time.monotonic()}
  def notify(message):
   acknowledgement=threading.Event() if message in {'COVER','WORLD_READY','BASELINE_READY'} else None;updates.put(('message',message,acknowledgement))
@@ -36,11 +36,12 @@ def run_cover(operation,profile=None,stop_message=None):
  labels={'RETURNING_PREVIOUS_CLIENT':'Возвращаем прежнюю версию клиента…','COVER':'Подготавливаем перезапуск…','SAVING_SERVER':'Сохраняем серверный мир…','PREPARING_GENERATION':'Готовим новую копию профилей…','STARTING_UPDATED_SERVER':'Запускаем обновлённый сервер…','STARTING_UPDATED_CLIENT':'Запускаем обновлённый клиент…','WORLD_READY':'Готово','DOWNLOADING':'Проверяем и получаем пакеты…'}
  def show():
   if state['visible']:return
-  width=min(760,root.winfo_screenwidth()-48)
-  height=min(480,root.winfo_screenheight()-96)
+  width=min(540,root.winfo_screenwidth()-48)
+  height=min(255,root.winfo_screenheight()-96)
   x=(root.winfo_screenwidth()-width)//2
   y=(root.winfo_screenheight()-height)//2
   root.geometry(f'{width}x{height}+{x}+{y}')
+  root.minsize(min(440,width),min(250,height))
   root.deiconify();state['visible']=True
  def pump():
   try:

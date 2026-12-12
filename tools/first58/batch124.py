@@ -12,9 +12,9 @@ from .common import safe
 from .windows_job import WindowsJob
 
 
-def probe_java21(java):
+def probe_java21(java, executable='java.exe'):
     java = safe(java)
-    if java.name.lower() != 'java.exe' or not java.is_file():
+    if java.name.lower() != executable or not java.is_file():
         return False
     env = {k: v for k, v in os.environ.items() if k.upper() in {
         'PATH', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'USERPROFILE',
@@ -30,10 +30,10 @@ def probe_java21(java):
         return False
 
 
-def java21(preferred):
+def java21(preferred, executable='java.exe'):
     """A BAT may be entered with Java25; its managed child still needs Java21."""
     preferred = safe(preferred)
-    if probe_java21(preferred):
+    if probe_java21(preferred, executable):
         return preferred
     homes = []
     for name in ('JAVA_HOME_21_X64', 'JDK21_HOME', 'JAVA_HOME'):
@@ -41,6 +41,8 @@ def java21(preferred):
             homes.append(Path(os.environ[name]))
     homes.append(preferred.parent.parent)
     bases = [preferred.parent.parent.parent]
+    if executable == 'java':
+        bases.append(Path('/usr/lib/jvm'))
     for name in ('ProgramFiles', 'ProgramW6432'):
         if os.environ.get(name):
             bases.extend(Path(os.environ[name]) / suffix for suffix in (
@@ -63,8 +65,8 @@ def java21(preferred):
                 continue
             if not re.search(r'(?m)^JAVA_VERSION="21(?:[.\"+-])', release.read_text('utf-8')):
                 continue
-            candidate = home / 'bin/java.exe'
-            if probe_java21(candidate):
+            candidate = home / 'bin' / executable
+            if probe_java21(candidate, executable):
                 return candidate
         except (OSError, ValueError, UnicodeError):
             continue

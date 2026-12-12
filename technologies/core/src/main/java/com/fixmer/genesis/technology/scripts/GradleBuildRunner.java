@@ -13,11 +13,16 @@ public final class GradleBuildRunner implements AutoCloseable {
     public record Options(long timeoutMillis,int maxWorkers){
         public Options{if(timeoutMillis<1||timeoutMillis>86_400_000L||maxWorkers<0||maxWorkers>64)throw new IllegalArgumentException("Invalid Gradle build limits");}
     }
-    public record Settings(Path javaHome,Path wrapperJar){public Settings{javaHome=Objects.requireNonNull(javaHome).toAbsolutePath().normalize();wrapperJar=Objects.requireNonNull(wrapperJar).toAbsolutePath().normalize();}}
+    public record Settings(Path javaHome,Path wrapperJar,Path gradleUserHome){
+        public Settings(Path javaHome,Path wrapperJar){this(javaHome,wrapperJar,null);}
+        public Settings{javaHome=Objects.requireNonNull(javaHome).toAbsolutePath().normalize();wrapperJar=Objects.requireNonNull(wrapperJar).toAbsolutePath().normalize();if(gradleUserHome!=null)gradleUserHome=gradleUserHome.toAbsolutePath().normalize();}
+        public Path cacheFor(Path project){return gradleUserHome!=null?gradleUserHome:(project.getParent()==null?project:project.getParent()).resolve(".genesis-gradle-cache");}
+    }
     public record Result(Status status,int exitCode,String output,boolean truncated,List<Path> artifacts,BuildArtifacts.Inventory inventory){
         public Result{artifacts=List.copyOf(artifacts);inventory=Objects.requireNonNull(inventory);}
         public Result(Status status,int exitCode,String output,boolean truncated,List<Path> artifacts){this(status,exitCode,output,truncated,artifacts,BuildArtifacts.empty());}
     }
+    public static Path workspaceCache175(){String configured=System.getenv("GRADLE_USER_HOME");return (configured==null||configured.isBlank()?Path.of(System.getProperty("user.home"),".gradle"):Path.of(configured)).toAbsolutePath().normalize();}
     public static final int MAX_OUTPUT_CHARS=256*1024;
     private final long timeoutMillis;
     private final ThreadPoolExecutor worker=new ThreadPoolExecutor(1,1,0,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(1),r->{Thread t=new Thread(r,"Genesis Gradle build");t.setDaemon(true);return t;});
@@ -82,10 +87,17 @@ public final class GradleBuildRunner implements AutoCloseable {
             if(!listing){command.add(command.size()-1,"--init-script");command.add(command.size()-1,init.toString());command.add(command.size()-1,"--no-configuration-cache");command.add(command.size()-1,"-Dgenesis.build.id="+buildId);command.add(command.size()-1,"-Dgenesis.build.root="+project);}
             if(options.maxWorkers()>0)command.add(command.size()-1,"--max-workers="+options.maxWorkers());
             if(listing)command.add("--all");
+            if(settings.gradleUserHome()!=null){
+                // Workspace builds share dependencies, but retain separate source/output directories.
+                command.add(command.size()-1,"--no-parallel");
+                command.add(command.size()-1,"--build-cache");
+                command.add(command.size()-1,"-Dorg.gradle.jvmargs=-Xmx2g -XX:ActiveProcessorCount=2 -Dfile.encoding=UTF-8");
+            }
             var builder=new ProcessBuilder(command).directory(project.toFile()).redirectErrorStream(true);
             for(String key:List.of("JAVA_TOOL_OPTIONS","_JAVA_OPTIONS","JDK_JAVA_OPTIONS","JDK_JAVAC_OPTIONS","CLASSPATH","GRADLE_OPTS","JAVA_OPTS"))builder.environment().remove(key);
-            builder.environment().put("JAVA_HOME",settings.javaHome.toString());builder.environment().put("GRADLE_USER_HOME",(project.getParent()==null?project:project.getParent()).resolve(".genesis-gradle-cache").toString());
+            builder.environment().put("JAVA_HOME",settings.javaHome.toString());builder.environment().put("GRADLE_USER_HOME",settings.cacheFor(project).toString());
             if(token.get())return result(Status.CANCELLED,-1,List.of());
+            append("[Build] Cache: "+settings.cacheFor(project)+"\n");
             append("[Build] Project: "+project+"\n[Build] Launcher JDK: "+settings.javaHome+"\n[Build] Wrapper: "+settings.wrapperJar+"\n[Build] Task: "+task+"; timeout: "+options.timeoutMillis()+" ms; workers: "+(options.maxWorkers()==0?"project default":options.maxWorkers())+"\n");
             if(Files.isRegularFile(project.resolve("gradle/gradle-daemon-jvm.properties")))append("[Build] Gradle daemon JVM criteria are configured by the project; they take precedence over launcher JDK selection\n");
             phase=listing?"tasks":"build";child=builder.start();child.getOutputStream().close();final Process running=child;var error=new AtomicReference<IOException>();

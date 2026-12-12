@@ -1,6 +1,11 @@
 package com.fixmer.mared.gui2.framework.screen;
 
+import com.fixmer.genesis.technology.editor.EditorLayout.Rect;
+import com.fixmer.genesis.technology.editor.WorkbenchTheme.Role;
+import com.fixmer.mared.technology.editor.WorkbenchPaint;
+import com.fixmer.mared.technology.editor.GenesisEditorVisuals;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
@@ -15,16 +20,29 @@ public abstract class MaredScreen extends Screen {
         if(embeddedRoot151 instanceof com.fixmer.mared.gui2.shell.MaredShellScreen shell)shell.suspendForSettings();
         net.minecraft.client.Minecraft.getInstance().setScreen(next);
     }
-    protected final int panelBackground151(){return embedded151()?com.fixmer.mared.gui2.framework.theme.MaredThemeRegistry.active().bgPanel:0xF0151820;}
-    protected final net.minecraft.client.gui.components.Button.Builder button151(Component label,net.minecraft.client.gui.components.Button.OnPress action){
-        return new net.minecraft.client.gui.components.Button.Builder(label,action){
-            @Override public net.minecraft.client.gui.components.Button build(){return embedded151()?new PanelButton151(this):super.build();}
+    protected final int panelBackground151(){return GenesisEditorVisuals.bg();}
+    protected final void header151(GuiGraphics graphics, Component heading, int left) {
+        graphics.fill(0, 0, width, height, panelBackground151());
+        graphics.fill(0, 0, width, 28, GenesisEditorVisuals.panel());
+        graphics.fill(0, 27, width, 28, GenesisEditorVisuals.edge());
+        graphics.drawString(font, font.plainSubstrByWidth(heading.getString(), Math.max(0, width - left - 12)),
+                left, 10, GenesisEditorVisuals.text(), false);
+    }
+    protected final Button.Builder button151(Component label, Button.OnPress action) {
+        return button151(label, action, false);
+    }
+    protected final Button.Builder button151(Component label, Button.OnPress action, boolean primary) {
+        return new Button.Builder(label,action){
+            @Override public Button build(){return new PanelButton151(this, primary);}
         };
     }
-    private static final class PanelButton151 extends net.minecraft.client.gui.components.Button {
-        PanelButton151(net.minecraft.client.gui.components.Button.Builder builder){super(builder);}
+    private static final class PanelButton151 extends Button {
+        private final boolean primary;
+        PanelButton151(Button.Builder builder, boolean primary){super(builder);this.primary=primary;}
         @Override protected void renderWidget(GuiGraphics graphics,int mouseX,int mouseY,float partialTick){
-            com.fixmer.mared.gui2.development.DevelopmentButton129.draw(graphics,getX(),getY(),getWidth(),getHeight(),getMessage(),active,isHoveredOrFocused(),false);
+            WorkbenchPaint.control(graphics,net.minecraft.client.Minecraft.getInstance().font,
+                    new Rect(getX(),getY(),getWidth(),getHeight()),getMessage().getString(),
+                    primary?Role.PRIMARY:Role.NORMAL,active,isHoveredOrFocused(),isFocused());
         }
     }
     @Override public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) { }

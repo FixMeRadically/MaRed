@@ -1,6 +1,6 @@
 """Real files/HMAC with injected Job/READY and configuration boundaries. No Minecraft/Windows certification."""
 from pathlib import Path
-import contextlib,importlib.util,io,sys,unittest
+import contextlib,importlib.util,io,socket,sys,unittest
 from unittest.mock import Mock,patch
 import test_inplace104 as previous
 from first58.bridge67 import read,write
@@ -59,6 +59,55 @@ class Controller105(unittest.TestCase):
   fixture_stage120(self.base.c,{'a.jar':self.base.b})
   with self.assertRaisesRegex(ValueError,'RECOVERY_PENDING'):self.ack()
   self.assertTrue((self.root/'review104').exists());self.assertIsNotNone(self.base.c.load())
+ def test_recover_prepared_returns_trial_before_agent_setup(self):
+  pending=fixture_stage120(self.base.c,{'a.jar':self.base.b})
+  write(self.root/'trial171',self.key,dict(schema='171',change=pending))
+  controller=self.cli()
+  def restore(*unused):
+   self.base.c.restore()
+   self.base.c.finish(False)
+   (self.root/'trial171').unlink()
+  with socket.socket() as port:
+   port.bind(('127.0.0.1',0))
+   address=port.getsockname()
+  with patch.object(controller,'config',return_value={'bind':address[0],'port':str(address[1])}),\
+       patch.object(controller.trial171,'restore',side_effect=restore) as run:
+   self.assertEqual(controller.recover_prepared(self.server,self.base.app,Path('java.exe')),'TRIAL_RETURNED')
+   run.assert_called_once()
+   self.assertEqual(controller.recover_prepared(self.server,self.base.app,Path('java.exe')),'NO_PENDING_CHANGE')
+  self.assertIsNone(self.base.c.load())
+  self.assertEqual((self.server/'world/level.dat').read_bytes(),b'WORLD MUST NOT CHANGE')
+ def test_recover_trial_leaves_pending_state_when_port_is_busy(self):
+  write(self.root/'trial171',self.key,dict(schema='171'))
+  controller=self.cli()
+  with socket.socket() as port:
+   port.bind(('127.0.0.1',0))
+   port.listen()
+   address=port.getsockname()
+   with patch.object(controller,'config',return_value={'bind':address[0],'port':str(address[1])}),\
+        patch.object(controller.trial171,'restore') as restore:
+    with self.assertRaisesRegex(ValueError,'SERVER104_PORT_BUSY'):
+     controller.recover_prepared(self.server,self.base.app,Path('java.exe'))
+    restore.assert_not_called()
+  self.assertTrue((self.root/'trial171').exists())
+ def test_interrupted_apply_restores_mods_and_requests_review(self):
+  old=self.base.a.read_bytes()
+  fixture_stage120(self.base.c,{'a.jar':self.base.b})
+  self.base.c.apply()
+  controller=self.cli()
+  self.o.report('RUNNING')
+  (self.server/'world/session.lock').touch()
+  with socket.socket() as port:
+   port.bind(('127.0.0.1',0))
+   address=port.getsockname()
+  configured=dict(self.o.c,bind=address[0],port=str(address[1]))
+  with patch.object(controller,'config',return_value=configured):
+   with self.assertRaisesRegex(ValueError,'SERVER104_INTERRUPTED_CHANGE_RESTORED'):
+    controller.recover_prepared(self.server,self.base.app,Path('java.exe'))
+  self.assertEqual(self.base.a.read_bytes(),old)
+  self.assertIsNone(self.base.c.load())
+  self.assertEqual(read(self.root/'review104',self.key)['reason'],'INTERRUPTED_CHANGE')
+  self.assertEqual((self.server/'world/level.dat').read_bytes(),b'WORLD MUST NOT CHANGE')
  def test_signed_outcome_identifies_rejected_remote_request(self):
   from first58.inplace104 import request
   self.o.report('RUNNING');request(self.server,'RESTART');d=read(self.root/'request74',self.key)

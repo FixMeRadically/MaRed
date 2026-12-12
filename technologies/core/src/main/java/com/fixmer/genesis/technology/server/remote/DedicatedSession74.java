@@ -33,4 +33,32 @@ public final class DedicatedSession74 {
  public synchronized void status(String phase,long seq,UUID request,String round)throws Exception{
   if(!Set.of("READY","QUIESCED","SAVED","STOPPED_SAVED","STOPPED","ERROR","COMMAND_ACCEPTED").contains(phase))throw new IOException("DEDICATED74_PHASE");FirstLaunchFiles.write(channel.resolve("server-"+generation+".status"),LocalApply67.sign(key,Map.of("schema","74","run",config.get("run"),"generation",Integer.toString(generation),"inventory",config.get("inventory"),"sequence",Long.toString(seq),"request",request.toString(),"phase",phase,"round",round,"at",Long.toString(System.currentTimeMillis()))),true);
  }
+ public void presence(int players) throws IOException {
+  if (channel.equals(root) || players < 0) throw new IOException("DEDICATED74_PRESENCE");
+  var presence = Map.of("schema", "74", "run", config.get("run"),
+      "generation", config.get("generation"), "inventory", config.get("inventory"),
+      "players", Integer.toString(players));
+  FirstLaunchFiles.write(channel.resolve("server-" + generation + ".presence"),
+      LocalApply67.sign(key, presence), true);
+ }
+ public void offerResult(Map<String, String> command, RemoteConsent72.OfferResult result) throws IOException {
+  if (!"PREPARE_OFFER118".equals(command.get("action"))) throw new IOException("DEDICATED74_OFFER_RESULT");
+  var response = new HashMap<String, String>();
+  for (String field : List.of("schema", "run", "generation", "inventory", "sequence", "request", "label"))
+   response.put(field, command.get(field));
+  response.put("result", "REMOTE72_" + result.name());
+  FirstLaunchFiles.write(channel.resolve("server-" + generation + ".offer-result"), LocalApply67.sign(key, response), true);
+ }
+ public void commitResult(Map<String,String> command,RemoteCommit73 result)throws IOException{
+  if(!"COMMIT".equals(command.get("action"))||!"74".equals(command.get("schema"))
+      ||!config.get("run").equals(command.get("run"))
+      ||!config.get("generation").equals(command.get("generation"))
+      ||!config.get("inventory").equals(command.get("inventory")))
+   throw new IOException("DEDICATED74_COMMIT_RESULT");
+  var response=new HashMap<String,String>();
+  for(String field:List.of("schema","run","generation","inventory","sequence","request","label","round"))
+   response.put(field,command.get(field));
+  response.put("result",result.code());
+  FirstLaunchFiles.write(channel.resolve("server-"+generation+".commit-result"),LocalApply67.sign(key,response),true);
+ }
 }

@@ -132,9 +132,32 @@ public final class MaredNavigation {
         active.isReplace = true;
     }
 
+    /** Direct navigation retains the root and commits the destination before the next input event. */
+    public boolean open(SpaceId id) {
+        MaredSpace from = current();
+        if (active != null || from == null || from.id() == id || !graph.canGo(from.id(), id)) return false;
+        if (id == SpaceId.GENESIS) {
+            returnToGenesis();
+            return current().id() == id;
+        }
+        MaredSpace target = graph.instantiate(id);
+        if (target == null) return false;
+        SpaceCameraState camera = from.cameraState();
+        from.onExit();
+        if (from.id() != SpaceId.GENESIS) stack.removeLast();
+        stack.addLast(target);
+        target.onEnter(camera);
+        return true;
+    }
+
+    public void close() {
+        active = null;
+        while (!stack.isEmpty()) stack.removeLast().onExit();
+    }
+
     /** Return to the existing Genesis root without stacking duplicate editor screens. */
     public void returnToGenesis() {
-        if(active!=null)return;
+        if(active!=null || current()!=null && current().id()==SpaceId.GENESIS)return;
         MaredSpace genesis=stack.stream().filter(space->space.id()==SpaceId.GENESIS).findFirst().orElse(null);
         if(genesis==null){genesis=graph.instantiate(SpaceId.GENESIS);if(genesis==null)return;}
         while(!stack.isEmpty()&&stack.peekLast()!=genesis){MaredSpace old=stack.pollLast();old.onExit();}

@@ -30,21 +30,25 @@ public final class CodeSyntaxLexer {
     private static final Set<String> PY_TYPES=words("bool bytes bytearray complex dict float frozenset int list memoryview object range set slice str tuple type");
     private static final Set<String> DECLARATION=words("class interface enum record struct trait type typealias namespace");
     private CodeSyntaxLexer() { }
-    public static Language languageFor(String path){
-        String value=path==null?"":path.toLowerCase(Locale.ROOT);
-        if(value.matches(".+\\.(glsl|vsh|fsh|gsh|csh|vert|frag)"))return Language.GLSL;
-        if(value.endsWith(".java"))return Language.JAVA;
-        if(value.endsWith(".py"))return Language.PYTHON;
-        if(value.endsWith(".rs"))return Language.RUST;
-        if(value.endsWith(".cpp")||value.endsWith(".c")||value.endsWith(".h")||value.endsWith(".hpp")||value.endsWith(".cc")||value.endsWith(".cxx"))return Language.CPP;
-        if(value.endsWith(".js")||value.endsWith(".mjs")||value.endsWith(".cjs"))return Language.JAVASCRIPT;
-        if(value.endsWith(".gradle")||value.endsWith(".groovy"))return Language.GROOVY;
-        if(value.endsWith(".kt")||value.endsWith(".kts"))return Language.KOTLIN;
-        if(value.endsWith(".jsonc"))return Language.JSONC;
-        if(value.endsWith(".json")||value.endsWith(".mcmeta")||value.endsWith(".bbmodel"))return Language.JSON;
-        if(value.endsWith(".toml"))return Language.TOML;
-        if(value.endsWith(".properties"))return Language.PROPERTIES;
-        return Language.PLAIN;
+    public static Language languageFor(String path) {
+        if (path == null) return Language.PLAIN;
+        int dot = path.lastIndexOf('.');
+        if (dot < 0) return Language.PLAIN;
+        return switch (path.substring(dot + 1).toLowerCase(Locale.ROOT)) {
+            case "glsl", "vsh", "fsh", "gsh", "csh", "vert", "frag" -> Language.GLSL;
+            case "java" -> Language.JAVA;
+            case "py" -> Language.PYTHON;
+            case "rs" -> Language.RUST;
+            case "cpp", "c", "h", "hpp", "cc", "cxx" -> Language.CPP;
+            case "js", "mjs", "cjs" -> Language.JAVASCRIPT;
+            case "gradle", "groovy" -> Language.GROOVY;
+            case "kt", "kts" -> Language.KOTLIN;
+            case "jsonc" -> Language.JSONC;
+            case "json", "mcmeta", "bbmodel" -> Language.JSON;
+            case "toml" -> Language.TOML;
+            case "properties" -> Language.PROPERTIES;
+            default -> Language.PLAIN;
+        };
     }
     private static Set<String> keywords(Language language){return switch(language){case GLSL->GLSL;case JAVA->JAVA;case PYTHON->PYTHON;case RUST->RUST;case CPP->CPP;case JAVASCRIPT->JS;case GROOVY->GROOVY;case KOTLIN->KOTLIN;default->Set.of();};}
     private static boolean json(Language language){return language==Language.JSON||language==Language.JSONC;}
@@ -61,19 +65,30 @@ public final class CodeSyntaxLexer {
     private static int quotedEnd(String s,int start,char quote){for(int i=start;i<s.length();i++){if(s.charAt(i)=='\\'){i++;continue;}if(s.charAt(i)==quote)return i+1;}return -1;}
     private static int multiEnd(String s,int start,String delimiter,boolean raw){int at=start;while((at=s.indexOf(delimiter,at))>=0){if(raw||!escapedAt(s,at))return at+delimiter.length();at++;}return -1;}
     private static final class Tokens {
-        final ArrayList<Token> values=new ArrayList<>();boolean overflow;
+        final ArrayList<Token> values;
+        boolean overflow;
+        Tokens(boolean collect) { values = collect ? new ArrayList<>() : null; }
         void add(int start,int end,Kind kind){
-            if(end<=start||overflow)return;
+            if(values==null||end<=start||overflow)return;
             if(!values.isEmpty()){Token last=values.get(values.size()-1);if(last.end==start&&last.kind==kind){values.set(values.size()-1,new Token(last.start,end,kind));return;}}
             if(values.size()>=2048){overflow=true;values.clear();return;}values.add(new Token(start,end,kind));
         }
-        List<Token> finish(){return List.copyOf(values);}
+        List<Token> finish(){return values==null?List.of():List.copyOf(values);}
     }
     public static Line lex(Language language,String text,State incoming){
+        return lex(language,text,incoming,true);
+    }
+
+    /** Advance the lexical state without collecting tokens for an off-screen line. */
+    public static State stateAfter(Language language, String text, State incoming) {
+        return lex(language, text, incoming, false).next();
+    }
+
+    private static Line lex(Language language,String text,State incoming,boolean collect){
         Objects.requireNonNull(language);Objects.requireNonNull(text);Objects.requireNonNull(incoming);
         if(language==Language.PLAIN)return new Line(List.of(),State.NORMAL);
-        if(language==Language.PROPERTIES)return properties(text,incoming);
-        Tokens tokens=new Tokens();int length=text.length(),i=0,depth=incoming.depth();Mode mode=incoming.mode();String closing=incoming.closing(),previous="";
+        if(language==Language.PROPERTIES)return properties(text,incoming,collect);
+        Tokens tokens=new Tokens(collect);int length=text.length(),i=0,depth=incoming.depth();Mode mode=incoming.mode();String closing=incoming.closing(),previous="";
         if(length==0&&mode==Mode.QUOTED&&language!=Language.RUST)return new Line(List.of(),State.NORMAL);
         while(i<length){
             int start=i;char c=text.charAt(i);
@@ -125,7 +140,9 @@ public final class CodeSyntaxLexer {
             }
             if(Character.isDigit(c)||c=='.'&&i+1<length&&Character.isDigit(text.charAt(i+1))&&(i==0||text.charAt(i-1)!='.')){i=numberEnd(text,i,language);tokens.add(start,i,Kind.NUMBER);continue;}
             if(identifierStart(text,i)){
-                i=identifierEnd(text,i);String word=text.substring(start,i);Kind kind=Kind.IDENTIFIER;
+                i=identifierEnd(text,i);
+                if(!collect)continue;
+                String word=text.substring(start,i);Kind kind=Kind.IDENTIFIER;
                 if(literal(word,language))kind=Kind.LITERAL;
                 else if(keywords(language).contains(word))kind=CONTROL.contains(word)?Kind.CONTROL:Kind.KEYWORD;
                 else if(language==Language.TOML&&spaces(text,i)<length&&text.charAt(spaces(text,i))=='=')kind=Kind.PROPERTY;
@@ -154,12 +171,12 @@ public final class CodeSyntaxLexer {
         else while(i<n&&"fFdDlLuU".indexOf(text.charAt(i))>=0)i++;
         return Math.max(index+1,i);
     }
-    private static Line properties(String text,State incoming){
+    private static Line properties(String text,State incoming,boolean collect){
         int i=spaces(text,0),n=text.length();if(i==n)return new Line(List.of(),State.NORMAL);
-        if(incoming.mode()==Mode.PROPERTY_VALUE)return new Line(List.of(new Token(i,n,Kind.STRING)),escapedAt(text,n)?incoming:State.NORMAL);
-        if(text.charAt(i)=='#'||text.charAt(i)=='!')return new Line(List.of(new Token(i,n,Kind.COMMENT)),State.NORMAL);
+        if(incoming.mode()==Mode.PROPERTY_VALUE)return new Line(collect?List.of(new Token(i,n,Kind.STRING)):List.of(),escapedAt(text,n)?incoming:State.NORMAL);
+        if(text.charAt(i)=='#'||text.charAt(i)=='!')return new Line(collect?List.of(new Token(i,n,Kind.COMMENT)):List.of(),State.NORMAL);
         int start=i;while(i<n){char c=text.charAt(i);if(c=='\\'&&i+1<n){i+=2;continue;}if(c=='='||c==':'||Character.isWhitespace(c))break;i++;}
-        Tokens tokens=new Tokens();tokens.add(start,i,Kind.PROPERTY);i=spaces(text,i);if(i<n&&(text.charAt(i)=='='||text.charAt(i)==':')){tokens.add(i,i+1,Kind.OPERATOR);i++;}i=spaces(text,i);tokens.add(i,n,Kind.STRING);
+        Tokens tokens=new Tokens(collect);tokens.add(start,i,Kind.PROPERTY);i=spaces(text,i);if(i<n&&(text.charAt(i)=='='||text.charAt(i)==':')){tokens.add(i,i+1,Kind.OPERATOR);i++;}i=spaces(text,i);tokens.add(i,n,Kind.STRING);
         return new Line(tokens.finish(),escapedAt(text,n)?new State(Mode.PROPERTY_VALUE,0,""):State.NORMAL,tokens.overflow);
     }
 }

@@ -4,6 +4,7 @@ from pathlib import Path
 from .bridge67 import body,read as signed_read
 from .common import atomic,safe,inventory
 from .runtime import core_classpath
+from urllib.parse import urlsplit
 
 def decode(data):
  if len(data)>130000:raise ValueError('CONTROL73_SIZE')
@@ -21,12 +22,19 @@ class Gate73:
  automatic73=True
  def __init__(self,worker,raw):
   self.w=worker;self.cfg=decode(raw);self.inventory=hashlib.sha256(''.join('mods/'+k+'='+v+'\n' for k,v in sorted(worker.approved['after'].items())).encode('ascii')).hexdigest();self.last=0;self.committed=False;self.last_state=None;self.enabled=True;self.join_request=None
-  if set(self.cfg)!={'schema','authMode','instance','round','client','secret','account','ticket','release','archive','distribution','game','endpoint','signer'} or self.cfg['schema']!='73' or self.cfg['authMode']!=worker.r['authMode'] or self.cfg['account']!=worker.account or any(self.cfg[k]!=worker.info[j] for k,j in {'release':'release','archive':'archiveSha256','distribution':'distribution','game':'game','endpoint':'endpoint'}.items()):raise ValueError('CONTROL73_BINDING')
-  for k in ('secret','archive','signer'):
+  fields={'schema','authMode','instance','round','client','secret','account','ticket','release','archive','distribution','game','endpoint','signer'}
+  hashes=('secret','archive','signer')
+  if worker.r['authMode']=='DEVICE_OFFLINE':
+   fields.add('device');hashes+=('device',)
+  if set(self.cfg)!=fields or self.cfg['schema']!='73' or self.cfg['authMode']!=worker.r['authMode'] or self.cfg['account']!=worker.account or any(self.cfg[k]!=worker.info[j] for k,j in {'release':'release','archive':'archiveSha256','distribution':'distribution','game':'game','endpoint':'endpoint'}.items()):raise ValueError('CONTROL73_BINDING')
+  if self.cfg['authMode']=='LOCAL_OFFLINE' and urlsplit(self.cfg['endpoint']).hostname not in {'localhost','127.0.0.1','::1'}:
+   raise ValueError('REMOTE70_OFFLINE')
+  for k in hashes:
    if not re.fullmatch('[a-f0-9]{64}',self.cfg[k]):raise ValueError('CONTROL73_CONFIG')
   for k in ('instance','round','client','account','ticket','release','distribution'):uuid.UUID(self.cfg[k])
-  self.file=worker.root/'control73.cfg';atomic(self.file,raw,new=True);self.key=safe(worker.r['candidate'])/'public.der'
+  self.file=worker.root/'control73.cfg';self.key=safe(worker.r['candidate'])/'public.der'
   if hashlib.sha256(self.key.read_bytes()).hexdigest()!=self.cfg['signer']:raise ValueError('CONTROL73_PIN')
+  atomic(self.file,raw,new=True)
  def call(self,*args,timeout=30):
   w=self.w;r=subprocess.run([w.spec['clientCommand'][0],'-XX:-UsePerfData','-cp',str(core_classpath(w.folder)),'com.fixmer.genesis.technology.server.remote.ControlHttp73',*map(str,args)],capture_output=True,text=True,timeout=timeout,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
   if r.returncode:raise ValueError('CONTROL73_NETWORK')
@@ -86,6 +94,11 @@ class Gate73:
   if self.committed:return
   try:self.call('post',self.file,'ABORT',self.inventory,uuid.uuid4())
   except Exception:pass
+
+def device_binding(worker):
+ cfg=decode(safe(worker.root/'control73.cfg').read_bytes())
+ if cfg.get('authMode')!='DEVICE_OFFLINE' or cfg.get('account')!=worker.account:raise ValueError('CONTROL73_DEVICE_REQUIRED')
+ return {field:cfg[field] for field in ('device','signer')}
 
 def prepare(worker,raw=None,before_ready=None):
  if raw is None:

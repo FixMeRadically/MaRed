@@ -13,7 +13,11 @@ public final class DevelopmentPane151 extends MaredComponent {
     private String section="";
     private int width,height,scroll;
     public void select(String id){if(!section.equals(id)){close();section=id;}}
-    public void close(){if(page!=null)page.removed();page=null;width=height=scroll=0;}
+    public void close(){
+        if(page instanceof ServerConfigurationScreen config)config.dispose();
+        else if(page!=null)page.removed();
+        page=null;width=height=scroll=0;
+    }
     private void show(Screen value){
         if(page!=null)page.removed();page=value;
         if(value instanceof MaredScreen nativePage)nativePage.embedded151(Minecraft.getInstance().screen);
@@ -25,10 +29,13 @@ public final class DevelopmentPane151 extends MaredComponent {
         boolean resize=w!=width||h!=height;width=w;height=h;
         if(page==null){
             Screen root=Minecraft.getInstance().screen;
-            if(section.equals("server")||section.equals("server_configs156")||section.equals("server_settings156"))show(new ServerWorkspaceScreen156(root,section));
+            if(section.equals("server"))show(new ServerWorkspaceScreen156(root));
+            else if(section.equals("server_configs156")||section.equals("server_settings156"))
+                show(new ServerConfigurationScreen(root,section.equals("server_settings156")));
+            else if(section.equals("server_rights"))show(ServerAccessScreen88.workbench(root));
             else if(section.equals("supervisor"))show(new DevelopmentHub129(root,DevelopmentHub129.Section.SUPERVISOR));
             else show(new ServerToolsScreen116(root,Minecraft.getInstance().getConnection()!=null));
-        }else if(resize){page.removed();page.resize(Minecraft.getInstance(),width,height);}
+        }else if(resize){page.resize(Minecraft.getInstance(),width,height);}
     }
     public void tick(){if(page!=null)page.tick();}
     @Override public boolean focusable(){return true;}

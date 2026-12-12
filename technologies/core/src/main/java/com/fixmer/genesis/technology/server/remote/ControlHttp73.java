@@ -10,7 +10,26 @@ import java.util.*;
 /** HTTPS + pinned signed decision; receipt HMAC secrets only come from a private local config file. */
 public final class ControlHttp73 {
  private ControlHttp73(){}
- public static Map<String,String> config(Path file)throws Exception{var c=ControlWire73.decode(FirstLaunchFiles.read(file,16384));if(!c.keySet().equals(Set.of("schema","authMode","instance","round","client","secret","account","ticket","release","archive","distribution","game","endpoint","signer"))||!"73".equals(c.get("schema"))||!Set.of("ONLINE","LOCAL_OFFLINE").contains(c.get("authMode"))||!c.get("secret").matches("[a-f0-9]{64}")||!c.get("archive").matches("[a-f0-9]{64}")||!c.get("signer").matches("[a-f0-9]{64}")||!RemoteOffer69.gameAddress(c.get("game")).equals(c.get("game"))||!RemoteOffer69.base(c.get("endpoint")).equals(c.get("endpoint")))throw new IOException("CONTROL73_CONFIG");for(String k:List.of("instance","round","client","account","ticket","release","distribution"))if(!UUID.fromString(c.get(k)).toString().equals(c.get(k)))throw new IOException("CONTROL73_UUID");PinnedTls159.hint(c.get("endpoint"),c.get("signer"));return c;}
+ private static final Set<String> CONFIG_FIELDS=Set.of("schema","authMode","instance","round","client","secret","account","ticket","release","archive","distribution","game","endpoint","signer");
+ static Map<String,String> readConfig(Path file)throws IOException{
+  var config=ControlWire73.decode(FirstLaunchFiles.read(file,16384));
+  validateConfig(config);
+  return config;
+ }
+ public static void validateConfig(Map<String,String> config)throws IOException{
+  String mode=config.get("authMode");
+  var fields=new HashSet<>(config.keySet());
+  if(DeviceRollout.MODE.equals(mode)&&(!fields.remove("device")||!config.get("device").matches("[a-f0-9]{64}")))
+   throw new IOException("CONTROL73_DEVICE");
+  if(!fields.equals(CONFIG_FIELDS)||!"73".equals(config.get("schema"))||!DeviceRollout.validMode(mode)
+    ||!config.get("secret").matches("[a-f0-9]{64}")||!config.get("archive").matches("[a-f0-9]{64}")||!config.get("signer").matches("[a-f0-9]{64}")
+    ||!RemoteOffer69.gameAddress(config.get("game")).equals(config.get("game"))||!RemoteOffer69.base(config.get("endpoint")).equals(config.get("endpoint"))
+    ||"LOCAL_OFFLINE".equals(mode)&&!DeviceRollout.local(config.get("game"),config.get("endpoint")))throw new IOException("CONTROL73_CONFIG");
+  for(String field:List.of("instance","round","client","account","ticket","release","distribution")){
+   if(!UUID.fromString(config.get(field)).toString().equals(config.get(field)))throw new IOException("CONTROL73_UUID");
+  }
+ }
+ public static Map<String,String> config(Path file)throws Exception{var c=readConfig(file);PinnedTls159.hint(c.get("endpoint"),c.get("signer"));return c;}
  static byte[] fetch(URI uri,byte[] body,String client)throws Exception{
   HttpsURLConnection c=(HttpsURLConnection)uri.toURL().openConnection();PinnedTls159.apply(c);c.setConnectTimeout(8000);c.setReadTimeout(5000);c.setInstanceFollowRedirects(false);c.setUseCaches(false);c.setRequestProperty("Accept-Encoding","identity");
   try{if(body!=null){c.setRequestMethod("POST");c.setRequestProperty("X-Genesis-Client",client);c.setDoOutput(true);c.setFixedLengthStreamingMode(body.length);try(var out=c.getOutputStream()){out.write(body);}if(c.getResponseCode()!=202)throw new IOException("CONTROL73_POST");return new byte[0];}

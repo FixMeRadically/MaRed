@@ -144,6 +144,33 @@ public final class StorageAuditChecks134 {
                 require(!Files.exists(projects.root().resolve("Java/"+ProjectDependencies.CONFIG)),"Private catalog contains dependency files");
                 require(!Files.exists(folder.resolve(".genesis-dependency-update")),"Completed journal not removed");
             });
+            check("dependency update refuses a build file changed during library verification", () -> {
+                var projects=catalog("dependency-race-catalog");
+                Path folder=external("dependency-race-folder");
+                projects.linkFolder133("Java",folder);
+                Path build=folder.resolve("build.gradle");
+                String initial="plugins { id 'java' }\n";
+                String updated=initial+"// manual change\n";
+                Files.writeString(build,initial);
+                Path library=Files.createDirectories(folder.resolve("libraries")).resolve("dependency.jar");
+                try (var out=new ZipOutputStream(Files.newOutputStream(library))) {
+                    out.putNextEntry(new ZipEntry("example.txt"));
+                    out.write(1);
+                    out.closeEntry();
+                }
+                var expected=projects.dependencyState("Java");
+                var config=new ProjectDependencies.Config(List.of(),List.of(),true);
+                int[] checks={0};
+                rejects(()->projects.setDependencies("Java",expected,config,()->{
+                    if (++checks[0]==2) {
+                        try { Files.writeString(build,updated); }
+                        catch (IOException failure) { throw new UncheckedIOException(failure); }
+                    }
+                    return false;
+                }));
+                require(Files.readString(build).equals(updated),"Dependency update replaced an external edit");
+                require(!Files.exists(folder.resolve(ProjectDependencies.CONFIG)),"Rejected update wrote dependencies");
+            });
             check("Minecraft link metadata escapes multiline values and creates a fresh catalog", () -> {
                 Path folder=external("minecraft-folder");
                 var structure=new com.fixmer.genesis.technology.minecraft.ProjectStructure(folder,false,false,List.of(),List.of(),List.of(),List.of(),List.of(),false,false);

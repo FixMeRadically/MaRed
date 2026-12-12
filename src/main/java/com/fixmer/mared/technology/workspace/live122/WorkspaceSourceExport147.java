@@ -12,7 +12,7 @@ import java.util.zip.*;
 /** Export a verified readable server snapshot, including models, without a Gradle/mod build. */
 public final class WorkspaceSourceExport147 {
     private WorkspaceSourceExport147(){}
-    public static void start(WorkspaceScreen122 workspace,Consumer<String> result){
+    public static void start(WorkspaceEditorSession workspace,Consumer<String> result){
         if(!workspace.settled132()){workspace.flush132();result.accept(com.fixmer.mared.MaredLang.get("mared.tools147.wait_sync"));return;}
         workspace.operation132("JOIN_MANIFEST131",Map.of(),data->{
             if(!"OK".equals(data.get("result"))){result.accept(data.getOrDefault("result","IO_ERROR"));return;}
@@ -20,7 +20,7 @@ public final class WorkspaceSourceExport147 {
             try{next(workspace,data.get("token131"),new WorkspaceSources125.Download(data.get("sourceHash"),data.get("sourceFiles")),result);}catch(Exception error){result.accept(error.toString());}
         });
     }
-    private static void next(WorkspaceScreen122 workspace,String token,WorkspaceSources125.Download download,Consumer<String> result){
+    private static void next(WorkspaceEditorSession workspace,String token,WorkspaceSources125.Download download,Consumer<String> result){
         var entry=download.next();if(entry==null){
             try{
                 var files=download.verified();String project=UUID.fromString(workspace.context132().get("project")).toString();

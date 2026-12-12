@@ -6,11 +6,12 @@ from .bridge67 import read,write,sign,verify
 from .common import safe,atomic
 TERMINAL={'COMMITTED','ABORTED'}
 POINTERS=('baseline83','publication75')
+CONFIG_FIELDS={'schema','run','revision','enabled','ttl','margin'}
 
 def config(root):
  root=safe(root);s,key=base.settings(root);p=root/'renew85.cfg'
  d=read(p,key) if p.exists() else dict(schema='85',run=s['run'],revision='default',enabled='true',ttl='86400',margin='900')
- if set(d)!={'schema','run','revision','enabled','ttl','margin'} or d['schema']!='85' or d['run']!=s['run'] or d['enabled'] not in {'true','false'} or d['revision']!='default' and str(uuid.UUID(d['revision']))!=d['revision']:raise ValueError('RENEWAL85_CONFIG')
+ if set(d)!=CONFIG_FIELDS or d['schema']!='85' or d['run']!=s['run'] or d['enabled'] not in {'true','false'} or d['revision']!='default' and str(uuid.UUID(d['revision']))!=d['revision']:raise ValueError('RENEWAL85_CONFIG')
  if not d['ttl'].isdigit() or not 3600<=int(d['ttl'])<=604800 or not d['margin'].isdigit() or not 60<=int(d['margin'])<=int(d['ttl'])//2:raise ValueError('RENEWAL85_CONFIG')
  return d
 

@@ -3,7 +3,7 @@ Windows documented explicit-parent creation: same-user desktop shell, suspended 
 no inherited handles, verify no Job before resuming. No injection, scheduled task or elevation.
 """
 from pathlib import Path
-import ctypes as C,os,subprocess
+import ctypes as C,os,subprocess,sys
 from .common import safe
 
 def minimal_environment():
@@ -11,6 +11,15 @@ def minimal_environment():
  env.update(PYTHONUTF8='1',PYTHONIOENCODING='utf-8');return env
 
 def spawn(argv,cwd):
+ if os.name!='nt' and sys.platform=='linux':
+  # Detach from the CLI's terminal; the host's service/cgroup remains authoritative.
+  exe=safe(Path(argv[0]).resolve())
+  if exe!=Path(sys.executable).resolve() or any('\x00' in str(v) or '\n' in str(v) or '\r' in str(v) for v in argv):
+   raise ValueError('SERVER104_LAUNCH_ARGUMENTS')
+  env={name:os.environ[name] for name in ('LANG','LC_ALL','LC_CTYPE','TZ','JDK21_HOME','JAVA_HOME_21_X64','JAVA_HOME') if name in os.environ}
+  return subprocess.Popen([str(exe),'-B',*argv[1:]],cwd=safe(cwd),env=env,
+                          stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL,start_new_session=True).pid
  if os.name!='nt' or C.sizeof(C.c_void_p)!=8:raise ValueError('SERVER104_WINDOWS_X64_REQUIRED')
  from ctypes import wintypes as W
  k=C.WinDLL('kernel32',use_last_error=True);u=C.WinDLL('user32',use_last_error=True);a=C.WinDLL('advapi32',use_last_error=True)

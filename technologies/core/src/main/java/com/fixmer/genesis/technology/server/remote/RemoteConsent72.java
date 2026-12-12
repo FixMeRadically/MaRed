@@ -6,6 +6,7 @@ import java.util.*;
 public final class RemoteConsent72 {
     public static final int LIMIT=64;public static final long WINDOW=30000;
     public enum Decision { PENDING, ACCEPTED, DECLINED, EXPIRED }
+    public enum OfferResult { OFFERED, NO_PLAYERS, UNSUPPORTED_PLAYERS, DEVICE_REQUIRED, OFFER_BUSY, OFFER_INVALID, OFFER_REFUSED }
     public record Session(UUID player,UUID connection){public Session{Objects.requireNonNull(player);nonzero(connection);}}
     public record Choice(UUID round,UUID release,String sha,UUID ticket,UUID request,boolean accept){public Choice{nonzero(round);Objects.requireNonNull(release);hash(sha);nonzero(ticket);nonzero(request);}}
     public record Frame(UUID instance,UUID round,UUID ticket,UUID release,UUID distribution,String sha,String game,String endpoint,String signer,long revision,long serial,long remaining,String phase,String decision){

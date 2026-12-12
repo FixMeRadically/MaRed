@@ -1,26 +1,88 @@
 package com.fixmer.mared.technology.server.setup;
-import com.google.gson.*;import java.nio.file.*;import java.nio.charset.StandardCharsets;import java.util.*;import java.util.concurrent.*;import java.util.concurrent.atomic.AtomicBoolean;
-/** Local operator only. Never accepts a server-supplied path or takes over a running process. */
-public final class RecoveryService77 {
- private final AtomicBoolean busy=new AtomicBoolean();private volatile JsonObject data=new JsonObject();private volatile String result="IDLE",created="";
- public boolean busy(){return busy.get();}public JsonObject data(){return data.deepCopy();}public String result(){return result;}public String created(){return created;}
- public void scan(String root){execute(root,null,false,false);}
- public void repair(String root){execute(root,null,false,true);}
- public void recover(String root,JsonObject selected,boolean older){execute(root,selected.deepCopy(),older,false);}
- private void execute(String root,JsonObject selected,boolean older,boolean repair){if(!busy.compareAndSet(false,true))return;result="WORKING";if(selected==null)data=new JsonObject();
-  Thread task=new Thread(()->{Process child=null;try{
-   if(!System.getProperty("os.name","").toLowerCase(Locale.ROOT).startsWith("windows"))throw new IllegalStateException("DEDICATED77_WINDOWS_ONLY");
-   Path home=DedicatedPanelService75.bundle();List<String> args=new ArrayList<>(List.of("-3",home.resolve("tools/dedicated_server75.py").toString(),home.toString(),repair?"repair":selected==null?"catalog":"recover",Path.of(root).toAbsolutePath().toString()));
-   if(selected!=null){args.add(selected.get("generation").getAsString());args.add(selected.get("ticket").getAsString());args.add("--java");args.add(DedicatedPanelService75.java().toString());if(older)args.add("--allow-older");}
-   Path stdout=Files.createTempFile(home,"recovery77-",".json"),stderr=Files.createTempFile(home,"recovery77-",".error");
-   try{
-    try{child=launch("pyw.exe",args,home,stdout,stderr);}catch(java.io.IOException absent){child=launch("py.exe",args,home,stdout,stderr);}
-    if(!com.fixmer.genesis.technology.server.remote.ServerHelperProcess116.await(child,selected==null&&!repair?180:1200,TimeUnit.SECONDS)){child.destroy();if(!child.waitFor(3,TimeUnit.SECONDS)){child.destroyForcibly();child.waitFor(3,TimeUnit.SECONDS);}result="DEDICATED77_OPERATION_TIMEOUT";return;}
-    if(child.exitValue()!=0){try{if(Files.size(stdout)<65536)data=JsonParser.parseString(Files.readString(stdout,StandardCharsets.UTF_8)).getAsJsonObject();}catch(Exception ignored){}String error=Files.size(stderr)<=4096?Files.readString(stderr).trim():"";result=error.matches("(?:DEDICATED[0-9]{2}|RECOVERY78|HTTPS78|PUBLICATION79)_[A-Z0-9_]{1,80}")?error:"DEDICATED77_REFUSED";return;}
-    if(Files.size(stdout)>65536)throw new IllegalStateException("DEDICATED77_OUTPUT");JsonObject value=JsonParser.parseString(Files.readString(stdout,StandardCharsets.UTF_8)).getAsJsonObject();
-    if(selected==null&&!repair){data=value;result="SCANNED";}else{created=value.get("root").getAsString();JsonObject p=DedicatedPanelService75.preferences();p.addProperty("root",created);DedicatedPanelService75.save(p);result="CREATED";}
-   }finally{Files.deleteIfExists(stdout);Files.deleteIfExists(stderr);}
-  }catch(Exception bad){result="DEDICATED77_REFUSED";}finally{busy.set(false);}},"genesis-recovery77");task.setDaemon(true);task.start();
- }
- private static Process launch(String exe,List<String> args,Path home,Path stdout,Path stderr)throws Exception{return com.fixmer.genesis.technology.server.remote.ServerHelperProcess116.start(exe,args,home,stdout,stderr);}
+
+import com.fixmer.genesis.technology.server.firstlaunch.FirstLaunchFiles;
+import com.fixmer.genesis.technology.server.remote.LegacyServerRecovery;
+import com.fixmer.genesis.technology.server.remote.LegacyServerRecovery.Catalog;
+import com.fixmer.genesis.technology.server.remote.LegacyServerRecovery.Checkpoint;
+import com.fixmer.genesis.technology.server.remote.LegacyServerRecovery.Copy;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+/** Runs local recovery on a worker and publishes an immutable snapshot to the recovery screen. */
+final class RecoveryService77 {
+    enum Phase { IDLE, SCANNING, REVIEW, COPYING, VERIFYING, MIGRATING, COMPLETE, MIGRATED, FAILED }
+
+    record Snapshot(Path source, Phase phase, Catalog catalog, Copy copy, Path partial, String error) {
+        boolean busy() { return phase==Phase.SCANNING || phase==Phase.COPYING || phase==Phase.VERIFYING || phase==Phase.MIGRATING; }
+    }
+
+    @FunctionalInterface
+    private interface Work { Snapshot run(LegacyServerRecovery recovery) throws Exception; }
+
+    private volatile Snapshot state=new Snapshot(null,Phase.IDLE,null,null,null,"");
+
+    Snapshot snapshot() { return state; }
+
+    synchronized void scan(Path root) {
+        start(root,Phase.SCANNING,null,tool -> new Snapshot(root,Phase.REVIEW,tool.scan(root),null,null,""));
+    }
+
+    synchronized void copy(Catalog catalog,Checkpoint selected,Path destination,boolean older) {
+        if (state.catalog()!=catalog) return;
+        Path selection=state.source();
+        start(selection,Phase.COPYING,destination,tool -> {
+            Copy copy=tool.recover(catalog,selected,destination,older);
+            return complete(selection,tool.scan(catalog.source()),copy);
+        });
+    }
+
+    synchronized void finish(Catalog catalog) {
+        if (state.catalog()!=catalog) return;
+        Path selection=state.source();
+        start(selection,Phase.VERIFYING,catalog.successor().folder(),tool -> {
+            Copy copy=tool.finishRegistration(catalog);
+            return complete(selection,tool.scan(catalog.source()),copy);
+        });
+    }
+
+    synchronized void open(Catalog catalog) {
+        if (state.catalog()!=catalog) return;
+        Path selection=state.source();
+        start(selection,Phase.VERIFYING,null,tool -> complete(selection,catalog,tool.openSuccessor(catalog)));
+    }
+
+    synchronized void migrate(Catalog catalog) {
+        if (state.catalog()!=catalog) return;
+        Path selection=state.source();
+        start(selection,Phase.MIGRATING,null,tool ->
+                new Snapshot(selection,Phase.MIGRATED,catalog,tool.migrate(catalog),null,""));
+    }
+
+    private void start(Path root,Phase phase,Path possiblePartial,Work work) {
+        if (state.busy()) return;
+        state=new Snapshot(root,phase,null,null,null,"");
+        Thread.ofPlatform().daemon().name("genesis-recovery77").start(() -> {
+            try {
+                var recovery=new LegacyServerRecovery(DedicatedPanelService75.bundle(),DedicatedPanelService75.java());
+                state=work.run(recovery);
+            } catch (Exception failure) {
+                if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
+                String code=failure.getMessage();
+                if (code==null || !code.matches("[A-Z][A-Z0-9_]{1,100}")) code="DEDICATED77_REFUSED";
+                state=new Snapshot(root,Phase.FAILED,null,null,partial(possiblePartial),code);
+            }
+        });
+    }
+
+    private static Snapshot complete(Path selection,Catalog catalog,Copy copy) {
+        return new Snapshot(selection,Phase.COMPLETE,catalog,copy,null,"");
+    }
+
+    private static Path partial(Path target) {
+        if (target==null) return null;
+        try {
+            return Files.isRegularFile(FirstLaunchFiles.safe(target.resolve("import77.pending"))) ? target : null;
+        } catch (Exception inaccessible) { return null; }
+    }
 }

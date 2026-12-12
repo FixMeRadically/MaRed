@@ -3,7 +3,7 @@ from pathlib import Path
 import hashlib,http.client,json,os,re,ssl,subprocess,sys,time,uuid
 from .common import safe
 from .bridge67 import read,write
-from .session61 import apply,for_mode
+from .session61 import apply,for_mode,OFFLINE_MODES
 
 _HTTPS89=http.client.HTTPSConnection
 CONTEXT={'sourceRun','profile','account','mode','scope','pid','birth'}
@@ -88,7 +88,7 @@ def peer(w,joining=False):
   if not w.config or 'authMode' not in w.config:raise AuthError('AUTH89_NEW_OWNER_REQUIRED')
   return w.root,w.key,dict(sourceRun=w.config['run'],profile=str(w.root/'generations/client-1'),account=w.account,mode=w.r['authMode'],scope='MANAGED',pid='owned',birth='owned')
  previous=getattr(w,'previous',None)
- if previous is not None:return previous.root,previous.key,dict(sourceRun=previous.config['run'],profile=str(w.source),account=previous.account,mode=w.r['authMode'],scope='MANAGED',pid='owned',birth='owned')
+ if previous is not None:return previous.root,previous.key,dict(sourceRun=previous.config['run'],profile=str(w.source),account=previous.account,mode=previous.config.get('authMode',w.r['authMode']),scope='MANAGED',pid='owned',birth='owned')
  return w.root,w.key,dict(sourceRun=w.id,profile=str(w.source),account=w.r['account'],mode=w.r['authMode'],scope='INITIAL',pid=str(w.r['pid']),birth=str(w.r['birth']))
 
 def refresh(w,joining=False):
@@ -113,7 +113,7 @@ def refresh(w,joining=False):
     old=session(w.spec['clientCommand'])
     if old['name']!=s['name']:raise AuthError('AUTH89_ACCOUNT_CHANGED')
     effective=s
-    if w.r['authMode']=='LOCAL_OFFLINE':
+    if w.r['authMode'] in OFFLINE_MODES:
      if old['account']!=w.account:raise AuthError('AUTH89_ACCOUNT_CHANGED')
      effective=dict(s,account=old['account'])
     argv,account=for_mode(w.spec['clientCommand'],effective,w.r['authMode'])
@@ -140,7 +140,7 @@ def check(w,joining=False):
    latest_argv,latest=refresh(w,joining)
    if latest!=s:raise AuthError('AUTH89_SESSION_CHANGED')
    argv=latest_argv
-  elif w.r['authMode']!='LOCAL_OFFLINE':raise AuthError('AUTH89_SESSION')
+  elif w.r['authMode'] not in OFFLINE_MODES:raise AuthError('AUTH89_SESSION')
   if w.cancelled():raise InterruptedError('REMOTE70_CANCELLED')
   if not joining:w.require_source()
   w.spec['clientCommand']=argv;w.auth_cache89=(time.monotonic(),);status('VERIFIED' if w.r['authMode']=='ONLINE' else 'OFFLINE')

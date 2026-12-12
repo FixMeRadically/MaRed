@@ -1,6 +1,10 @@
 package com.fixmer.mared.technology.scripts;
 
 import com.fixmer.genesis.technology.scripts.ScriptSearch;
+import com.fixmer.genesis.technology.editor.EditorLayout.Rect;
+import com.fixmer.genesis.technology.editor.WorkbenchLayout;
+import com.fixmer.genesis.technology.editor.WorkbenchTheme.Role;
+import com.fixmer.mared.technology.editor.WorkbenchPaint;
 import com.fixmer.mared.MaredLang;
 import com.fixmer.mared.gui2.framework.overlay.*;
 import com.fixmer.mared.gui2.framework.render.TextUtils;
@@ -19,7 +23,9 @@ public final class ScriptSearchOverlay implements Overlay {
     @FunctionalInterface public interface SearchJob {ScriptSearch.Result run(String query,java.util.function.BooleanSupplier cancelled)throws Exception;}
     public record Mode(String label, boolean enabled, Consumer<String> select) {}
     private List<Mode> modes=List.of();
-    private int modeIndex,modeY;
+    private int modeIndex;
+    private List<Rect> modeBounds=List.of();
+    private boolean laidOut;
     public ScriptSearchOverlay modes(int current,List<Mode> values){modes=List.copyOf(values);modeIndex=modes.isEmpty()?0:Math.max(0,Math.min(current,modes.size()-1));return this;}
     private final SearchJob job;
     private final String title;
@@ -34,7 +40,7 @@ public final class ScriptSearchOverlay implements Overlay {
     private boolean dirty=true,limited,closeRequested;
     private volatile boolean closed;
     private long due;
-    private int index,scroll,x,y,w,h,listY,listBottom,visible=1,buttonY,buttonW;
+    private int index,scroll,x,y,w,h,listY,listBottom,visible=1;
     public ScriptSearchOverlay(String title,List<String> files,String path,String source,String initial,int accent,Consumer<ScriptSearch.Hit> selected) {
         this(title,snapshotJob(files,path,source),source==null,initial,accent,selected);
     }
@@ -72,63 +78,86 @@ public final class ScriptSearchOverlay implements Overlay {
         }
     }
     private void reveal(){index=Math.max(0,Math.min(index,Math.max(0,rows.size()-1)));if(index<scroll)scroll=index;if(index>=scroll+visible)scroll=index-visible+1;scroll=Math.max(0,Math.min(scroll,Math.max(0,rows.size()-visible)));}
-    private void accept(){poll();if(!rows.isEmpty()){selected.accept(rows.get(index));closeRequested=true;}}
+    private void accept(){if(!rows.isEmpty()){selected.accept(rows.get(index));closeRequested=true;}}
     @Override public void render(GuiGraphics g,Font font,int screenW,int screenH,int mx,int my) {
-        poll();w=Math.min(680,Math.max(1,screenW-16));y=Math.min(25,Math.max(8,screenH/4));h=Math.min(500,Math.max(1,screenH-y-8));x=(screenW-w)/2;
+        poll();w=Math.min(620,Math.max(1,screenW-16));y=Math.min(23,Math.max(8,screenH/5));
+        h=Math.min(430,Math.max(1,screenH-y-8));x=(screenW-w)/2;
         var style=EditorDialogStyle.active(accent);g.fill(0,0,screenW,screenH,0x88000000);style.panel(g,x,y,w,h);
-        
-        if(w<120||h<(modes.isEmpty()?125:205)){g.drawString(font,TextUtils.ellipsize(font,tr("search_resize"),Math.max(1,w-16)),x+8,y+28,style.muted(),false);return;}
-        query.setX(x+12);query.setY(y+4);query.setWidth(Math.max(1,w-24));query.setTextColor(style.text());query.setTextColorUneditable(style.muted());
-        g.fill(x+8,y+1,x+w-8,y+23,style.input());query.render(g,mx,my,0);
-        modeY=y+26;
-        for(int i=0;i<modes.size();i++){
-            var mode=modes.get(i);int top=modeY+i*20;
-            if(i==modeIndex)g.fill(x+8,top,x+w-8,top+20,style.selection());
-            g.drawString(font,TextUtils.ellipsize(font,mode.label(),Math.max(1,w-24)),x+12,top+6,mode.enabled()?style.text():style.muted(),false);
+        laidOut=w>=150&&h>=78;
+        if(!laidOut){
+            g.drawString(font,TextUtils.ellipsize(font,tr("search_resize"),Math.max(1,w-16)),x+8,y+20,style.muted(),false);
+            return;
         }
-        int statusY=modeY+modes.size()*20+3;
+        query.setX(x+12);query.setY(y+9);query.setWidth(Math.max(1,w-24));
+        query.setTextColor(style.text());query.setTextColorUneditable(style.muted());
+        g.fill(x+8,y+4,x+w-8,y+25,style.input());query.render(g,mx,my,0);
+        modeBounds=h>=119?WorkbenchLayout.searchModes(new Rect(x+8,y+27,w-16,36),modes.size()):List.of();
+        for(int i=0;i<modeBounds.size();i++){
+            var mode=modes.get(i);var bounds=modeBounds.get(i);
+            WorkbenchPaint.control(g,font,bounds,mode.label(),i==modeIndex?Role.PRIMARY:Role.QUIET,
+                    mode.enabled(),bounds.contains(mx,my),false);
+        }
+        int statusY=modeBounds.isEmpty()?y+29:modeBounds.getLast().bottom()+3;
         String status=dirty||pending!=null?tr("search_loading"):rows.size()+""+(limited?" · "+tr("search_limit"):"");
-        if(!message.isEmpty())status=message;
-        else status=title+" · "+status;
-        g.drawString(font,TextUtils.ellipsize(font,status,Math.max(1,w-16)),x+8,statusY,style.muted(),false);
-        listY=statusY+15;buttonY=y+h-25;listBottom=Math.max(listY,buttonY-19);visible=Math.max(1,(listBottom-listY)/23);reveal();
+        g.drawString(font,TextUtils.ellipsize(font,message.isEmpty()?title+" · "+status:message,w-16),
+                x+8,statusY,style.muted(),false);
+        listY=statusY+12;listBottom=y+h-16;visible=Math.max(1,(listBottom-listY)/21);reveal();
         g.enableScissor(x+8,listY,x+w-8,listBottom);
         try {
-            if(rows.isEmpty()&&!dirty&&pending==null)g.drawString(font,TextUtils.ellipsize(font,tr(!browse&&query.getValue().isEmpty()?"search_query":"search_empty"),Math.max(1,w-24)),x+12,listY+4,style.muted(),false);
+            if(rows.isEmpty()&&!dirty&&pending==null){
+                String empty=tr(!browse&&query.getValue().isEmpty()?"search_query":"search_empty");
+                g.drawString(font,TextUtils.ellipsize(font,empty,w-24),x+12,listY+3,style.muted(),false);
+            }
             for(int i=scroll;i<Math.min(rows.size(),scroll+visible);i++) {
-                int top=listY+(i-scroll)*23;var hit=rows.get(i);if(i==index)g.fill(x+8,top,x+w-8,top+23,style.selection());
+                int top=listY+(i-scroll)*21;var hit=rows.get(i);
+                if(i==index||mx>=x+8&&mx<x+w-8&&my>=top&&my<top+21)
+                    g.fill(x+8,top,x+w-8,top+21,i==index?style.selection():style.hover());
                 String label=hit.path()+(hit.line()<0?"":":"+(hit.line()+1)+":"+(hit.column()+1));
-                g.drawString(font,TextUtils.ellipsize(font,label,Math.max(1,w-24)),x+12,top+2,style.text(),false);
-                if(hit.line()>=0)g.drawString(font,TextUtils.ellipsize(font,hit.preview(),Math.max(1,w-24)),x+12,top+12,style.muted(),false);
+                g.drawString(font,TextUtils.ellipsize(font,label,w-24),x+12,top+2,style.text(),false);
+                if(hit.line()>=0)g.drawString(font,TextUtils.ellipsize(font,hit.preview(),w-24),x+12,top+11,style.muted(),false);
             }
         }finally{g.disableScissor();}
-        g.drawString(font,TextUtils.ellipsize(font,tr("search_keys"),Math.max(1,w-16)),x+8,buttonY-13,style.muted(),false);
-        buttonW=Math.max(1,(w-22)/2);style.button(g,font,x+8,buttonY,buttonW,18,tr("report_close"),buttonHit(mx,my,x+8),false,false);
-        style.button(g,font,x+14+buttonW,buttonY,buttonW,18,tr("search_open"),buttonHit(mx,my,x+14+buttonW),!rows.isEmpty(),false);
+        g.drawString(font,TextUtils.ellipsize(font,tr("search_keys"),w-16),x+8,y+h-12,style.muted(),false);
     }
-    private boolean buttonHit(double mx,double my,int bx){return mx>=bx&&mx<bx+buttonW&&my>=buttonY&&my<buttonY+18;}
+    private void switchMode(int target){
+        if(target<0||target>=modes.size()||target==modeIndex)return;
+        var mode=modes.get(target);
+        if(mode.enabled()){closeRequested=true;mode.select().accept(query.getValue());}
+    }
     @Override public boolean mouseClicked(double mx,double my,int button) {
         if(mx<x||mx>=x+w||my<y||my>=y+h){closeRequested=true;return true;}
-        if(w<120||h<(modes.isEmpty()?125:205))return true;
-        if(button==0){
-            if(mx>=x+8&&mx<x+w-8&&my>=modeY&&my<modeY+modes.size()*20){
-                var mode=modes.get(((int)my-modeY)/20);if(mode.enabled()){closeRequested=true;mode.select().accept(query.getValue());}return true;
-            }
-            if(buttonHit(mx,my,x+8))closeRequested=true;else if(buttonHit(mx,my,x+14+buttonW))accept();else if(mx>=x+8&&mx<x+w-8&&my>=listY&&my<listBottom){int row=scroll+((int)my-listY)/23;if(row<rows.size())index=row;}else query.mouseClicked(mx,my,button);query.setFocused(true);}return true;
+        if(!laidOut||button!=0)return true;
+        for(int i=0;i<modeBounds.size();i++)if(modeBounds.get(i).contains(mx,my)){switchMode(i);return true;}
+        if(mx>=x+8&&mx<x+w-8&&my>=listY&&my<listBottom){
+            int clicked=((int)my-listY)/21;
+            if(clicked<visible&&scroll+clicked<rows.size()){index=scroll+clicked;accept();}
+        }else query.mouseClicked(mx,my,button);
+        query.setFocused(true);
+        return true;
     }
     @Override public boolean mouseScrolled(double mx,double my,double dx,double dy){index+=dy<0?3:dy>0?-3:0;reveal();return true;}
-    @Override public boolean charTyped(char c,int modifiers){query.charTyped(c,modifiers);return true;}
+    @Override public boolean charTyped(char c,int modifiers){
+        if(c=='>'&&modeIndex==0&&query.getValue().isEmpty()&&modes.size()>5&&modes.get(5).enabled())switchMode(5);
+        else query.charTyped(c,modifiers);
+        return true;
+    }
     @Override public boolean keyPressed(int key,int scan,int modifiers) {
         poll();
         if((modifiers&2)!=0&&!modes.isEmpty()){
-            int target=key==80?0:key==70?((modifiers&1)!=0?2:1):key==71?3:key==79?4:-1;
-            if(target>=0&&target<modes.size()){var mode=modes.get(target);if(mode.enabled()){closeRequested=true;mode.select().accept(query.getValue());}return true;}
+            int target=key==80?((modifiers&1)!=0?5:0):key==70?((modifiers&1)!=0?2:1):key==71?3:key==79?4:-1;
+            if(target>=0&&target<modes.size()){switchMode(target);return true;}
         }
-        if(key==256)closeRequested=true;else if(key==257||key==335)accept();
-        else if((modifiers&3)==0&&(key==264||key==265||key==266||key==267)){index+=(key==264?1:key==265?-1:key==267?visible:-visible);reveal();}
-        else if(key==258&&!modes.isEmpty()){
+        if(key==256)closeRequested=true;
+        else if(key==257||key==335){if(laidOut)accept();}
+        else if((modifiers&3)==0&&(key==264||key==265||key==266||key==267)){
+            index+=(key==264?1:key==265?-1:key==267?visible:-visible);reveal();
+        }else if(key==258&&!modes.isEmpty()){
             int step=(modifiers&1)!=0?-1:1;
-            for(int i=1;i<=modes.size();i++){int next=Math.floorMod(modeIndex+step*i,modes.size());var mode=modes.get(next);if(mode.enabled()){closeRequested=true;mode.select().accept(query.getValue());break;}}
-        }else query.keyPressed(key,scan,modifiers);return true;
+            for(int i=1;i<modes.size();i++){
+                int next=Math.floorMod(modeIndex+step*i,modes.size());
+                if(modes.get(next).enabled()){switchMode(next);break;}
+            }
+        }else query.keyPressed(key,scan,modifiers);
+        return true;
     }
 }

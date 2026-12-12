@@ -5,11 +5,12 @@ from pathlib import Path
 import contextlib,hashlib,json,os,re,time,uuid
 from . import dedicated74 as base,dedicated76 as previous
 from .dedicated75 import History75
-from .bridge67 import read,write
+from .bridge67 import body,read,write
 from .common import safe,sha,inventory,json_write
 from .install70 import policy,files
 
 CHECKPOINT_FIELDS={'schema','run','generation','inventory','profile','session','receipt','command','release','label','pair','at'}
+CLAIM_FIELDS={'schema','run','targetRun','targetRoot','generation','ticket'}
 
 def failure(error):
  code=error.args[0] if len(error.args)==1 else ''
@@ -118,28 +119,59 @@ def selection(root,s,key,g):
  p=dict(schema='77',run=s['run'],generation=str(g),inventory=c['inventory'],profile=seal,session=sha(root/f'server-{g}.session'),receipt=sha(root/f'server-{g}.status'),command=sha(root/f'server-{g}.command'),release=release,label=label,pair=base.digest(base.tree(root/'releases'/label,'unused')) if label!='none' else 'none',at=d['at'])
  return p,'LEGACY76'
 
-def ticket(root,s,key,g,all_generations,p):
- h=History75(root,key,s['run']);raw=dict(run=s['run'],generation=g,generations=all_generations,checkpoint=p,settings=sha(root/'settings.json'),history=h.head)
+def ticket_context(root,s,key):
+ return sha(root/'settings.json'),History75(root,key,s['run']).head
+
+def ticket(root,s,key,g,all_generations,p,context=None):
+ settings,history=context if context is not None else ticket_context(root,s,key)
+ raw=dict(run=s['run'],generation=g,generations=all_generations,checkpoint=p,settings=settings,history=history)
  return hashlib.sha256(json.dumps(raw,sort_keys=True,separators=(',',':')).encode()).hexdigest()
 
-def _catalog(root,s,key):
- nums=generations(root);rows=[];forked=(root/'recovered77').exists()
- if forked:
-  bound=read(root/'recovered77',key)
-  if bound.get('run')!=s['run'] or bound.get('schema')!='77':raise ValueError('DEDICATED77_FORK_RECORD')
+def successor_claim(root,s,key):
+ path=safe(root/'recovered77')
+ if not path.exists():return None
+ try:
+  claim=read(path,key)
+  if (set(claim)!=CLAIM_FIELDS or claim['schema']!='77' or claim['run']!=s['run']
+      or str(uuid.UUID(claim['targetRun']))!=claim['targetRun'] or claim['targetRun']==s['run']
+      or not uuid.UUID(claim['targetRun']).int
+      or not Path(claim['targetRoot']).is_absolute()
+      or not re.fullmatch(r'0|[1-9]|[12][0-9]|3[0-2]',claim['generation'])
+      or not re.fullmatch('[a-f0-9]{64}',claim['ticket'])):
+   raise ValueError
+ except (OSError,ValueError) as error:
+  raise ValueError('RECOVERY78_CLAIM') from error
+ return claim
+
+def claim_token(claim):
+ return hashlib.sha256(body(claim)).hexdigest()
+
+def _catalog(root,s,key,include_retired):
+ claim=successor_claim(root,s,key);rows=[];context=None
+ if not claim or include_retired:base.check_initial_profile(root,s)
+ nums=[int(claim['generation'])] if claim and not include_retired else generations(root)
  for g in reversed(nums):
-  row=dict(generation=g,latest=g==max(nums),eligible=False,reason='DEDICATED77_ALREADY_RECOVERED' if forked else '',ticket='',release='none',savedAt='',kind='NONE')
+  row=dict(generation=g,latest=g==nums[-1],eligible=False,reason='DEDICATED77_ALREADY_RECOVERED' if claim else '',ticket='',release='none',savedAt='',kind='NONE')
+  if claim and not include_retired:
+   rows.append(row)
+   continue
   try:
    p,kind=selection(root,s,key,g);row.update(release=p['release'],savedAt=p['at'],kind=kind)
-   if not forked:row.update(eligible=True,reason='CLEAN_CHECKPOINT' if kind=='SEALED77' else 'LEGACY_STOPPED_IMPORT',ticket=ticket(root,s,key,g,nums,p))
+   if not claim:
+    if context is None:context=ticket_context(root,s,key)
+    row.update(eligible=True,reason='CLEAN_CHECKPOINT' if kind=='SEALED77' else 'LEGACY_STOPPED_IMPORT',ticket=ticket(root,s,key,g,nums,p,context))
   except Exception as bad:
-   if not forked:row['reason']=failure(bad)
+   if not claim:row['reason']=failure(bad)
   rows.append(row)
- return dict(schema=77,root=str(root),run=s['run'],latest=max(nums),world=s['level'],auth=s['auth'],port=s['port'],rows=rows,successor=bound.get('targetRoot','') if forked else '')
+ from .repair78 import describe_successor
+ return dict(schema=77,root=str(root),run=s['run'],latest=nums[-1],world=s['level'],auth=s['auth'],port=s['port'],
+             rows=rows,**describe_successor(root,s,claim))
 
-def catalog(root):
- root=safe(root);s,key=base.settings(root)
- with owner_lease(root):return _catalog(root,s,key)
+def catalog(root,*,include_retired=True):
+ root=safe(root)
+ with owner_lease(root):
+  key=base.owner_key(root);s=base.read_legacy_settings(root,key)
+  return _catalog(root,s,key,include_retired)
 
 @contextlib.contextmanager
 def publication_lease79(root):
@@ -168,11 +200,19 @@ def _recover(project,root,g,expected,target,java,allow_older=False):
  if root==target or root in target.parents or target in root.parents or target.exists():raise ValueError('DEDICATED77_NEW_DISJOINT_ROOT')
  if not re.fullmatch('[a-f0-9]{64}',expected):raise ValueError('DEDICATED77_TICKET')
  with owner_lease(root),publication_lease79(root):
-  s,key=base.settings(root);view=_catalog(root,s,key);row=next((r for r in view['rows'] if r['generation']==g),None)
-  if not row or not row['eligible']:raise ValueError(row['reason'] if row else 'DEDICATED77_GENERATION')
-  if row['ticket']!=expected:raise ValueError('DEDICATED77_SELECTION_CHANGED')
-  if g!=view['latest'] and not allow_older:raise ValueError('DEDICATED77_OLDER_WORLD_REQUIRES_CHOICE')
-  p,kind=selection(root,s,key,g);source=root/f'generations/server-{g}';info=None
+  s,key=base.settings(root)
+  if (root/'migration77').exists():raise ValueError('LEGACY_MIGRATION_REQUIRED')
+  if successor_claim(root,s,key):raise ValueError('DEDICATED77_ALREADY_RECOVERED')
+  nums=generations(root)
+  if g not in nums:raise ValueError('DEDICATED77_GENERATION')
+  try:
+   p,kind=selection(root,s,key,g)
+   seen=ticket(root,s,key,g,nums,p)
+  except (OSError,ValueError) as error:
+   raise ValueError(failure(error)) from error
+  if seen!=expected:raise ValueError('DEDICATED77_SELECTION_CHANGED')
+  if g!=nums[-1] and not allow_older:raise ValueError('DEDICATED77_OLDER_WORLD_REQUIRES_CHOICE')
+  source=root/f'generations/server-{g}';info=None
   with base.stopped_world(source,s['level']):
    if base.digest(base.tree(source,s['level']))!=p['profile']:raise ValueError('DEDICATED77_PROFILE_CHANGED')
    if p['release']!='none':
@@ -200,9 +240,8 @@ def _recover(project,root,g,expected,target,java,allow_older=False):
    History75(target,nk,ns['run']).append('RECOVERED_COPY',g,g,p['release'],inventory_hash=ns['initialInventory'])
    # One explicit branch per old root. A partial new root is never runnable without this receipt.
    write(root/'recovered77',key,dict(schema='77',run=s['run'],targetRun=ns['run'],targetRoot=str(target),generation=str(g),ticket=expected))
-   write(target/'recovery77.ready',nk,dict(schema='77',run=ns['run'],ticket=expected))
-   json_write(target/'recovery77-report.json',dict(schema=77,phase='READY_TO_START',generation=g,root=str(target),sourceProfileModified=False,oldCohortCopied=False))
-   (target/'import77.pending').unlink()
+   from .repair78 import complete_registration
+   complete_registration(target,nk,marker,repaired=False)
    return dict(schema=77,root=str(target),generation=g,release=p['release'],sourceModified=False,oldCohortCopied=False)
 
 def recover(project,root,g,expected,target,java,allow_older=False):
@@ -232,6 +271,7 @@ class Owner77(previous.Owner76):
     if self.previous_info['release']!=p['release']:raise ValueError('DEDICATED77_RELEASE_BINDING')
     self.active_label76=p['label']
  def run(self):
+  if (self.root/'migration77').exists():raise ValueError('LEGACY_MIGRATION_REQUIRED')
   if (self.root/'started74').exists():raise ValueError('DEDICATED77_USE_RECOVERY')
   return super().run()
  def confirmed_stop(self,g):

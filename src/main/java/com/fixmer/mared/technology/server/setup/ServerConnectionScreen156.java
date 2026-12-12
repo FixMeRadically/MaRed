@@ -1,5 +1,6 @@
 package com.fixmer.mared.technology.server.setup;
 import com.fixmer.mared.gui2.framework.screen.MaredScreen;
+import com.fixmer.genesis.technology.server.remote.RemoteOffer69;
 import net.minecraft.client.gui.GuiGraphics;import net.minecraft.client.gui.components.*;import net.minecraft.client.gui.screens.Screen;import net.minecraft.network.chat.Component;
 /** One-time transport setup, independent of release names and mod set preparation. */
 public final class ServerConnectionScreen156 extends MaredScreen {
@@ -16,7 +17,7 @@ public final class ServerConnectionScreen156 extends MaredScreen {
   fields.clear();
   if(values[0]==null){
    var prefs=forRoot(owner156);
-   String[] defaults={"localhost:25565","https://localhost:8443/","","","127.0.0.1"};
+   String[] defaults={"","https://localhost:8443/","","",""};
    for(int i=0;i<KEYS.length;i++)values[i]=prefs.has(KEYS[i])?prefs.get(KEYS[i]).getAsString():defaults[i];
   }
   pageSize=Math.clamp((height-108)/29,1,KEYS.length);
@@ -29,20 +30,20 @@ public final class ServerConnectionScreen156 extends MaredScreen {
    box.setMaxLength(4096);box.setValue(values[i]);fields.add(box);
   }
   if(pages>1){
-   addRenderableWidget(Button.builder(Component.literal("‹"),b->{page--;rebuildWidgets();}).bounds(x,height-55,24,18).build()).active=page>0;
-   addRenderableWidget(Button.builder(Component.literal("›"),b->{page++;rebuildWidgets();}).bounds(x+w-24,height-55,24,18).build()).active=page+1<pages;
+   addRenderableWidget(button151(Component.literal("‹"),b->{page--;rebuildWidgets();}).bounds(x,height-55,24,18).build()).active=page>0;
+   addRenderableWidget(button151(Component.literal("›"),b->{page++;rebuildWidgets();}).bounds(x+w-24,height-55,24,18).build()).active=page+1<pages;
   }
   int half=Math.max(1,(w-6)/2);
-  addRenderableWidget(Button.builder(Component.translatable("mared.server156.back"),b->onClose()).bounds(x,height-26,half,20).build());
-  addRenderableWidget(Button.builder(Component.translatable("mared.server156.save"),b->save()).bounds(x+half+6,height-26,Math.max(1,w-half-6),20).build());
+  addRenderableWidget(button151(Component.translatable("mared.server156.back"),b->onClose()).bounds(x,height-26,half,20).build());
+  addRenderableWidget(button151(Component.translatable("mared.server156.save"),b->save()).bounds(x+half+6,height-26,Math.max(1,w-half-6),20).build());
  }
  private static Component fieldName(int index){return Component.translatable("mared.server156.network."+index);}
  private void save(){
   capture();
   try{
-   var uri=java.net.URI.create(values[1].trim());
-   if(!"https".equals(uri.getScheme())||uri.getHost()==null||uri.getUserInfo()!=null||uri.getQuery()!=null||uri.getFragment()!=null)throw new IllegalArgumentException("AUTO156_HTTPS_ADDRESS");
-   if(!values[0].matches("[^\\s/]+:[0-9]{1,5}"))throw new IllegalArgumentException("AUTO156_GAME_ADDRESS");
+   if(owner156.isEmpty())throw new IllegalArgumentException("SERVER156_SELECT_FOLDER");
+   values[1]=RemoteOffer69.base(values[1]);
+   if(!values[0].isBlank())values[0]=RemoteOffer69.gameAddress(values[0]);
    var p=DedicatedPanelService75.preferences();
    var byServer=p.has("connections156")?p.getAsJsonObject("connections156"):new com.google.gson.JsonObject();
    if(!byServer.has(owner156)&&byServer.size()>=16)throw new IllegalStateException("AUTO156_PROFILE_LIMIT");
@@ -51,7 +52,10 @@ public final class ServerConnectionScreen156 extends MaredScreen {
     String value=values[i].trim();
     result.addProperty(KEYS[i],i==1&&!value.endsWith("/")?value+"/":value);
    }
-   byServer.add(owner156,result);p.add("connections156",byServer);DedicatedPanelService75.save(p);onClose();
+   boolean changed=!result.equals(byServer.get(owner156));
+   byServer.add(owner156,result);p.add("connections156",byServer);DedicatedPanelService75.save(p);
+   if(changed)AutoDeploymentService156.connectionChanged(owner156);
+   onClose();
   }catch(Exception e){error=java.util.Objects.toString(e.getMessage(),"INVALID");}
  }
  @Override public boolean keyPressed(int key,int scan,int mods){
@@ -60,8 +64,7 @@ public final class ServerConnectionScreen156 extends MaredScreen {
  }
  @Override public void onClose(){minecraft.setScreen(previous);}@Override public boolean isPauseScreen(){return false;}
  @Override public void render(GuiGraphics g,int mx,int my,float dt){
-  g.fill(0,0,width,height,0xFF151820);
-  g.drawCenteredString(font,title,width/2,10,0xFFFFFFFF);
+  header151(g,title,12);
   int w=Math.max(1,Math.min(580,width-24)),x=(width-w)/2;
   for(int i=0;i<fields.size();i++)g.drawString(font,font.plainSubstrByWidth(fieldName(first+i).getString(),w),x,30+i*29,0xFFCCD0DC,false);
   int pages=(KEYS.length+pageSize-1)/pageSize;

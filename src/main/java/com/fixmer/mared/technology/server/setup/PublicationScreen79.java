@@ -1,27 +1,263 @@
 package com.fixmer.mared.technology.server.setup;
-import com.fixmer.mared.gui2.framework.screen.MaredScreen;import com.google.gson.*;import net.minecraft.client.gui.GuiGraphics;import net.minecraft.client.gui.components.*;import net.minecraft.client.gui.screens.*;import net.minecraft.network.chat.Component;import java.nio.file.*;import java.util.*;
-/** Native two-page release wizard: complete side sets, snapshot preview and explicit signing. */
+
+import com.fixmer.mared.gui2.framework.render.TextUtils;
+import com.fixmer.mared.gui2.framework.screen.MaredScreen;
+import com.fixmer.mared.technology.editor.GenesisEditorVisuals;
+import com.google.gson.JsonElement;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.screens.ConfirmScreen;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
+
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+
 public final class PublicationScreen79 extends MaredScreen {
- private final Screen previous;private final PublicationService79 service=new PublicationService79();private final JsonObject prefs;private String owner,clientValue,serverValue,labelValue,gameValue,endpointValue;private boolean first;private String lastCreated="";private long ttl=86400;private int page,left,w,top,scroll,maxScroll;private EditBox root,client,server,label,game,endpoint;private final List<Button> buttons=new ArrayList<>();private Button author;
- public PublicationScreen79(Screen previous,String owner){super(tr("title"));this.previous=previous;this.owner=owner;prefs=DedicatedPanelService75.preferences();clientValue=pref("client","");serverValue=pref("server","");labelValue=pref("label","r2");gameValue=pref("game","localhost:25565");endpointValue=pref("endpoint","https://localhost:8443/");}
- public PublicationScreen79(Screen previous,String owner,boolean firstRelease155){this(previous,owner);first=firstRelease155;if(first)labelValue="r1";}
- private static Component tr(String key,Object...args){return Component.translatable("mared.publication79."+key,args);}
- private String pref(String key,String fallback){try{return prefs.get("publication79"+key).getAsString();}catch(Exception bad){return fallback;}}
- private Button button(String key,int x,int y,int width,Runnable action){Button b=addRenderableWidget(Button.builder(tr(key),a->action.run()).bounds(x,y,width,20).build());buttons.add(b);return b;}
- private EditBox field(String key,int y,String value,boolean browse){EditBox e=addRenderableWidget(new EditBox(font,left+100,y,w-100-(browse?34:0),20,tr(key)));e.setMaxLength(key.equals("label")?40:4096);e.setValue(value);if(browse)button("browse",left+w-30,y,30,()->browse(e));return e;}
- @Override protected void init(){collect();buttons.clear();w=Math.max(250,Math.min(680,width-24));left=(width-w)/2;button("page83."+page,left,32,w,()->{collect();page=(page+1)%3;scroll=0;rebuildWidgets();});
-  game=endpoint=null;if(page==0){root=field("root",58,owner,true);client=field("client",82,clientValue,true);server=field("server",106,serverValue,true);label=field("label",130,labelValue,false);button(first?"first83":"next83",left,154,(w-4)/2,()->{collect();first=!first;rebuildWidgets();});button("ttl."+ttl,left+(w+4)/2,154,(w-4)/2,()->{collect();ttl=ttl==3600?86400:ttl==86400?604800:3600;rebuildWidgets();});top=180;}
-  else{root=client=server=label=null;if(page==1){game=field("game83",58,gameValue,false);endpoint=field("endpoint83",82,endpointValue,false);top=108;}else top=58;}
-  int bw=(w-4)/2;button("preview",left,height-50,bw,()->{collect();service.run(false,owner,clientValue,serverValue,labelValue,ttl,first,gameValue,endpointValue);page=2;rebuildWidgets();});author=button(service.data().has("authored")?"activate83":"author",left+bw+4,height-50,bw,()->{collect();minecraft.setScreen(new ConfirmScreen(yes->{minecraft.setScreen(this);if(yes){if(service.data().has("authored"))service.activate(owner,service.data().get("authored").getAsString());else service.run(true,owner,clientValue,serverValue,labelValue,ttl,first,gameValue,endpointValue);}},tr("confirm_title"),service.data().has("authored")?tr("activate_confirm83",service.data().get("authored").getAsString()):tr("confirm")));});if(service.data().has("authored"))button("https83",left,height-74,w,()->{collect();minecraft.setScreen(new HttpsScreen78(this,owner));});button("back",left,height-26,w,this::onClose);tick();
- }
- private void collect(){if(root!=null){owner=root.getValue().trim();clientValue=client.getValue().trim();serverValue=server.getValue().trim();labelValue=label.getValue().trim();}if(game!=null){gameValue=game.getValue().trim();endpointValue=endpoint.getValue().trim();}if(prefs!=null){prefs.addProperty("publication79game",gameValue);prefs.addProperty("publication79endpoint",endpointValue);prefs.addProperty("publication79client",clientValue);prefs.addProperty("publication79server",serverValue);prefs.addProperty("publication79label",labelValue);if(!prefs.equals(DedicatedPanelService75.preferences()))DedicatedPanelService75.save(prefs);}}
- private void browse(EditBox box){collect();Path start;try{start=box.getValue().isBlank()?minecraft.gameDirectory.toPath():Path.of(box.getValue());}catch(Exception bad){start=minecraft.gameDirectory.toPath();}minecraft.setScreen(new LocalPickerScreen68(this,true,start,p->{box.setValue(p.toString());collect();}));}
- @Override public void tick(){for(Button b:buttons)b.active=!service.busy();for(EditBox e:new EditBox[]{root,client,server,label,game,endpoint})if(e!=null)e.setEditable(!service.busy());collect();if(author!=null)author.active=!service.busy()&&(service.canActivate(owner)||service.canAuthor(owner,clientValue,serverValue,labelValue,ttl,first,gameValue,endpointValue));if(service.result().equals("AUTHORED")&&service.data().has("path")){String created=service.data().get("path").getAsString();if(!created.equals(lastCreated)){lastCreated=created;prefs.addProperty("https78Public",Path.of(created).resolve("public").toString());prefs.addProperty("export",Path.of(created).resolve("public").toString());prefs.addProperty("label",service.data().get("authored").getAsString());DedicatedPanelService75.save(prefs);rebuildWidgets();}}}
- @Override public void removed(){collect();}@Override public void onClose(){if(!service.busy()){collect();minecraft.setScreen(previous);}}@Override public boolean isPauseScreen(){return false;}
- @Override public boolean mouseScrolled(double x,double y,double dx,double dy){scroll=Math.max(0,Math.min(maxScroll,scroll+(int)(-dy*24)));return true;}
- private List<Component> lines(){var out=new ArrayList<Component>();String r=service.result();out.add(tr("result."+(Set.of("IDLE","WORKING","PREVIEW","AUTHORED").contains(r)?r:"ERROR")));if(r.startsWith("PUBLICATION79_")||r.startsWith("PUBLICATION83_")){out.add(tr("error."+error(r)));out.add(Component.literal(r));}out.add(tr("full_sets"));if(page==0)return out;if(page==1){out.add(tr("address_hint83"));out.add(tr(first?"first_hint83":"renew_hint83"));return out;}
-  JsonObject d=service.data();try{if(d.has("authored")){out.add(tr("created",d.get("authored").getAsString()));if(d.has("expires"))out.add(tr("expires",java.time.Instant.ofEpochMilli(Long.parseLong(d.get("expires").getAsString())).toString()));out.add(tr("published_hint83"));out.add(tr("queue83",Component.translatable("mared.dedicated75.result."+DedicatedPanelService75.result())));return out;}if(d.has("seedState"))out.add(tr("seed."+d.get("seedState").getAsString()));for(String k:List.of("game","endpoint","parent","sequence"))if(d.has(k))out.add(tr(k,d.get(k).getAsString()));for(String side:List.of("client","server")){if(d.has(side+"Count")){out.add(tr("set."+side,d.get(side+"Count").getAsString(),d.get(side+"Bytes").getAsString()));for(JsonElement item:d.getAsJsonArray(side))out.add(Component.literal("  "+item.getAsJsonObject().get("path").getAsString()));if(d.get(side+"Count").getAsInt()>20)out.add(tr("more"));}String excluded=side.equals("client")?"excludedClient":"excludedServer";if(d.has(excluded))for(JsonElement e:d.getAsJsonArray(excluded))out.add(tr("excluded",e.getAsString()));}}catch(Exception ignored){}return out;
- }
- private static String error(String r){return switch(r){case "PUBLICATION79_INPUT_CHANGED"->"changed";case "PUBLICATION83_FIRST_IDENTITY_REQUIRED","PUBLICATION83_IDENTITY","PUBLICATION83_USE_NEXT_RELEASE","PUBLICATION83_LEGACY_IDENTITY"->"first83";case "PUBLICATION79_BASELINE_REQUIRED"->"baseline_required";case "PUBLICATION79_LABEL_EXISTS"->"label";case "PUBLICATION79_JAR_SET","PUBLICATION79_MOD_DIRECTORY","PUBLICATION79_LIMIT","PUBLICATION79_BOOTSTRAP_DUPLICATE"->"sets";case "PUBLICATION79_UPDATE_BUSY"->"busy";case "PUBLICATION79_LIVE_SOURCE"->"live";case "PUBLICATION79_IDENTITY","PUBLICATION79_BASELINE","PUBLICATION79_COUNTER_BINDING"->"identity";case "PUBLICATION79_RECOVERED_ROOT","PUBLICATION79_INCOMPLETE_ROOT"->"owner";case "PUBLICATION79_PREVIEW_REQUIRED"->"preview";case "PUBLICATION79_TIMEOUT"->"timeout";default->"generic";};}
- @Override public void render(GuiGraphics g,int mx,int my,float dt){g.fill(0,0,width,height,0xF0151820);g.drawCenteredString(font,title,width/2,10,0xFFFFFFFF);if(page==1){g.drawString(font,tr("game83"),left,64,0xFFCCD0DC,false);g.drawString(font,tr("endpoint83"),left,88,0xFFCCD0DC,false);}if(page==0){int y=64;for(String key:List.of("root","client","server","label")){g.drawString(font,tr(key),left,y,0xFFCCD0DC,false);y+=24;}}var rows=new ArrayList<net.minecraft.util.FormattedCharSequence>();for(Component line:lines())rows.addAll(font.split(line,w-8));int bottom=Math.max(top,height-(service.data().has("authored")?80:56)),step=font.lineHeight+3;maxScroll=Math.max(0,rows.size()*step-(bottom-top));scroll=Math.min(scroll,maxScroll);if(bottom>top){g.enableScissor(left,top,left+w,bottom);int y=top-scroll;for(var line:rows){if(y+step>=top&&y<bottom)g.drawString(font,line,left,y,0xFFCCD0DC,false);y+=step;}g.disableScissor();}super.render(g,mx,my,dt);}
+    private final Screen previous;
+    private final String owner;
+    private final PublicationService79 service=new PublicationService79();
+    private final List<EditBox> inputs=new ArrayList<>();
+    private final List<String> fields=new ArrayList<>();
+    private enum Page { INPUT, ADDRESS, REVIEW }
+
+    private Page page=Page.INPUT;
+    private String client="",server="",label="",game,https;
+    private long ttl=86400;
+    private boolean first;
+    private Button main,next;
+    private int left,span,body,scroll,maxScroll;
+
+    public PublicationScreen79(Screen previous,String owner) { this(previous,owner,false); }
+
+    public PublicationScreen79(Screen previous,String owner,boolean first) {
+        super(tr("title"));
+        this.previous=previous;
+        this.owner=owner;
+        this.first=first;
+        var preferences=ServerConnectionScreen156.forRoot(owner);
+        game=preferences.has("publication79game")?preferences.get("publication79game").getAsString():"localhost:25565";
+        https=preferences.has("publication79endpoint")?preferences.get("publication79endpoint").getAsString():"https://localhost:8443/";
+        if (game.isBlank()) game="localhost:25565";
+    }
+
+    private static Component tr(String key,Object...args) { return Component.translatable("mared.publication79."+key,args); }
+
+    private Button button(String key,int x,int y,int w,Runnable run,boolean primary) {
+        return addRenderableWidget(button151(tr(key),b -> run.run(),primary).bounds(x,y,Math.max(1,w),20).build());
+    }
+
+    @Override protected void init() {
+        inputs.clear();
+        fields.clear();
+        span=Math.min(620,Math.max(1,width-24));
+        left=(width-span)/2;
+        int half=(span-4)/2;
+        next=null;
+        int y=52;
+        switch (page) {
+            case INPUT -> {
+                field("client",client,y,true,value -> client=value);
+                field("server",server,y+24,true,value -> server=value);
+                field("label",label,y+48,false,value -> label=value);
+                button(first?"first83":"next83",left,y+72,half,() -> {
+                    if (service.busy()) return;
+                    first=!first;
+                    rebuildWidgets();
+                },false);
+                button("ttl."+ttl,left+half+4,y+72,span-half-4,() -> {
+                    if (service.busy()) return;
+                    ttl=ttl==3600?86400:ttl==86400?604800:3600;
+                    rebuildWidgets();
+                },false);
+                body=y+99;
+            }
+            case ADDRESS -> {
+                field("game83",game,y,false,value -> game=value);
+                field("endpoint83",https,y+24,false,value -> https=value);
+                body=y+52;
+            }
+            case REVIEW -> {
+                next=button("review_inputs",left,y,half,() -> show(Page.INPUT),false);
+                button("https83",left+half+4,y,span-half-4,this::https,false);
+                body=y+27;
+            }
+        }
+        String action=page==Page.INPUT?"continue":page==Page.ADDRESS?"preview":"author";
+        button(page==Page.ADDRESS?"review_inputs":"back",left,height-28,half,
+                () -> { if (page==Page.ADDRESS) show(Page.INPUT); else onClose(); },false);
+        main=button(action,left+half+4,height-28,span-half-4,this::advance,true);
+        tick();
+    }
+
+    private void field(String name,String value,int y,boolean choose,java.util.function.Consumer<String> update) {
+        int labelWidth=Math.min(103,span/3);
+        int boxWidth=span-labelWidth-(choose?29:0);
+        var box=addRenderableWidget(new EditBox(font,left+labelWidth,y,Math.max(1,boxWidth),20,tr(name)));
+        box.setMaxLength(name.equals("label")?40:4096);
+        box.setValue(value);
+        box.setResponder(text -> update.accept(text.trim()));
+        if (name.equals("label")) box.setHint(tr("automatic_label"));
+        inputs.add(box);
+        fields.add(name);
+        if (choose) addRenderableWidget(button151(Component.literal("…"),b -> browse(box))
+                .bounds(left+span-25,y,25,20).build());
+    }
+
+    private void browse(EditBox box) {
+        if (service.busy()) return;
+        Path start;
+        try { start=box.getValue().isBlank()?minecraft.gameDirectory.toPath():Path.of(box.getValue()); }
+        catch (RuntimeException invalid) { start=minecraft.gameDirectory.toPath(); }
+        open151(new LocalPickerScreen68(this,true,start,folder -> box.setValue(folder.toString())));
+    }
+
+    private void show(Page next) {
+        page=next;
+        scroll=0;
+        rebuildWidgets();
+    }
+
+    private boolean validSets() { return !owner.isBlank() && !client.isBlank() && !server.isBlank(); }
+
+    private void advance() {
+        if (!main.active || service.busy()) return;
+        if (page==Page.INPUT && first) { show(Page.ADDRESS); return; }
+        if (page!=Page.REVIEW) {
+            if (label.isBlank()) label=PublicationService79.automaticLabel();
+            service.run(false,owner,client,server,label,ttl,first,game,https);
+            show(Page.REVIEW);
+            return;
+        }
+        String authored=service.authored(owner);
+        if (!authored.isBlank()) openAuthored(authored);
+        else confirm(tr("author"),tr("confirm"),
+                () -> service.run(true,owner,client,server,label,ttl,first,game,https));
+    }
+
+    private void openAuthored(String release) {
+        if (first) {
+            confirm(tr("activate83"),tr("activate_confirm83",release),() -> service.activate(owner,release));
+            return;
+        }
+        Path root=Path.of(owner);
+        if (root.endsWith(Path.of(".genesis","server104"))) {
+            open151(new FolderUpdateScreen118(this,root.getParent().getParent().toString(),false,release));
+        } else {
+            confirm(tr("offer_release"),tr("offer_confirm",release),() -> service.offer(owner,release));
+        }
+    }
+    private void confirm(Component title,Component message,Runnable action) {
+        open151(new ConfirmScreen(yes -> {
+            minecraft.setScreen(this);
+            if (yes) action.run();
+        },title,message));
+    }
+
+    private void https() {
+        String path=service.authoredPath(owner);
+        Path suggestion=null;
+        if (!path.isBlank()) try { suggestion=Path.of(path).resolve("public"); }
+        catch (RuntimeException invalid) { return; }
+        open151(new HttpsScreen78(this,owner,suggestion));
+    }
+
+    @Override public void tick() {
+        if (main==null) return;
+        boolean busy=service.busy();
+        for (var field:inputs) field.setEditable(!busy);
+        if (next!=null) next.active=!busy;
+        boolean authored=!service.authored(owner).isBlank();
+        main.active=!busy && switch (page) {
+            case INPUT -> validSets();
+            case ADDRESS -> validSets() && !game.isBlank() && !https.isBlank();
+            case REVIEW -> !DedicatedPanelService75.busy() && (authored
+                    ||service.canAuthor(owner,client,server,label,ttl,first,game,https));
+        };
+        if (page==Page.REVIEW) {
+            var caption=tr(authored?(first?"activate83":"offer_release"):"author");
+            if (!main.getMessage().equals(caption)) main.setMessage(caption);
+        }
+    }
+
+    private List<Component> review() {
+        var rows=new ArrayList<Component>();
+        if (page==Page.INPUT) { rows.add(tr("full_sets")); return rows; }
+        if (page==Page.ADDRESS) { rows.add(tr("address_hint83")); return rows; }
+        String result=service.result();
+        if (Set.of("IDLE","WORKING","PREVIEW","AUTHORED").contains(result)) rows.add(tr("result."+result));
+        else {
+            rows.add(tr("review_error",result));
+            String hint=switch (result) {
+                case "PUBLICATION79_INPUT_CHANGED","PUBLICATION83_INPUT_CHANGED" -> "changed";
+                case "PUBLICATION83_FIRST_IDENTITY_REQUIRED","PUBLICATION83_IDENTITY",
+                     "PUBLICATION83_USE_NEXT_RELEASE","PUBLICATION83_LEGACY_IDENTITY" -> "first83";
+                case "PUBLICATION79_BASELINE_REQUIRED" -> "baseline_required";
+                case "PUBLICATION79_LABEL_EXISTS" -> "label";
+                case "PUBLICATION79_JAR_SET","PUBLICATION79_MOD_DIRECTORY","PUBLICATION79_LIMIT",
+                     "PUBLICATION79_BOOTSTRAP_DUPLICATE" -> "sets";
+                case "PUBLICATION79_UPDATE_BUSY" -> "busy";
+                case "PUBLICATION79_LIVE_SOURCE" -> "live";
+                case "PUBLICATION79_IDENTITY","PUBLICATION79_BASELINE","PUBLICATION79_COUNTER_BINDING" -> "identity";
+                case "PUBLICATION79_RECOVERED_ROOT","PUBLICATION79_INCOMPLETE_ROOT" -> "owner";
+                case "PUBLICATION79_PREVIEW_REQUIRED" -> "preview";
+                case "PUBLICATION79_TIMEOUT" -> "timeout";
+                default -> "";
+            };
+            if (!hint.isEmpty()) rows.add(tr("error."+hint));
+        }
+        var data=service.data();
+        if (data.has("authored")) {
+            rows.add(tr("created",data.get("authored").getAsString()));
+            rows.add(tr(first?"published_hint83":"authored_next"));
+            if (!DedicatedPanelService75.hostResult().equals("IDLE"))
+                rows.add(tr("queue83",Component.translatableWithFallback(
+                        "mared.dedicated75.result."+DedicatedPanelService75.hostResult(),DedicatedPanelService75.hostResult())));
+            return rows;
+        }
+        for (String key:List.of("game","endpoint","parent","sequence"))
+            if (data.has(key)) rows.add(tr(key,data.get(key).getAsString()));
+        for (String side:List.of("client","server")) if (data.has(side+"Count")) {
+            rows.add(tr("set."+side,data.get(side+"Count").getAsString(),data.get(side+"Bytes").getAsString()));
+            for (JsonElement entry:data.getAsJsonArray(side))
+                rows.add(Component.literal(entry.getAsJsonObject().get("path").getAsString()));
+            if (data.get(side+"Count").getAsInt()>20) rows.add(tr("more"));
+        }
+        return rows;
+    }
+
+    @Override public void onClose() { if (!service.busy()) open151(previous); }
+    @Override public boolean isPauseScreen() { return false; }
+
+    @Override public boolean mouseScrolled(double x,double y,double dx,double dy) {
+        if (y<body || y>=height-34) return super.mouseScrolled(x,y,dx,dy);
+        scroll=Math.clamp(scroll+(int)(-dy*23),0,maxScroll);
+        return true;
+    }
+
+    @Override public void render(GuiGraphics g,int mx,int my,float dt) {
+        header151(g,title,left);
+        g.drawString(font,TextUtils.ellipsize(font,owner,span),left,32,GenesisEditorVisuals.dim(),false);
+        for (int i=0;i<fields.size();i++) g.drawString(font,
+                TextUtils.ellipsize(font,tr(fields.get(i)).getString(),Math.min(103,span/3)-3),left,58+i*24,
+                GenesisEditorVisuals.text(),false);
+        var lines=new ArrayList<net.minecraft.util.FormattedCharSequence>();
+        for (var row:review()) lines.addAll(font.split(row,span));
+        int bottom=height-34,step=font.lineHeight+4;
+        maxScroll=Math.max(0,lines.size()*step-Math.max(0,bottom-body));
+        scroll=Math.min(scroll,maxScroll);
+        if (bottom>body) {
+            g.enableScissor(left,body,left+span,bottom);
+            int y=body-scroll;
+            for (var row:lines) {
+                if (y+step>=body && y<bottom) g.drawString(font,row,left,y,GenesisEditorVisuals.text(),false);
+                y+=step;
+            }
+            g.disableScissor();
+        }
+        super.render(g,mx,my,dt);
+    }
 }

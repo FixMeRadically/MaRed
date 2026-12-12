@@ -5,17 +5,19 @@ import net.minecraft.client.gui.GuiGraphics;import net.minecraft.client.gui.comp
 import java.nio.file.Path;import java.util.*;
 /** Same commands for a local host and a Maop-authorized remote player; no remote filesystem paths. */
 public final class FolderUpdateScreen118 extends MaredScreen {
- private final Screen previous;private final String folder;private final boolean remote;private final Object connection;private EditBox label;private int left,w,top,scroll,maxScroll;private final Map<String,Button> actions=new LinkedHashMap<>();
- public FolderUpdateScreen118(Screen previous,String folder,boolean remote){super(tr("title"));this.previous=previous;this.folder=folder;this.remote=remote;connection=net.minecraft.client.Minecraft.getInstance().getConnection();}
+ private final Screen previous;private final String folder;private final boolean remote;private final Object connection;private EditBox label;private int left,w,top,scroll,maxScroll;private final Map<String,Button> actions=new LinkedHashMap<>();private String release;
+ public FolderUpdateScreen118(Screen previous,String folder,boolean remote){this(previous,folder,remote,"");}
+ FolderUpdateScreen118(Screen previous,String folder,boolean remote,String release){super(tr("title"));this.previous=previous;this.folder=folder;this.remote=remote;this.release=release;connection=net.minecraft.client.Minecraft.getInstance().getConnection();}
  private static Component tr(String k,Object...a){return Component.translatable("mared.folder118."+k,a);}
  private String root(){try{return ServerApp104.root(Path.of(folder)).toString();}catch(Exception invalid){return "";}}
- private boolean connected(){return !remote||connection==minecraft.getConnection();}
+ private boolean connected(){return remote?connection!=null&&connection==minecraft.getConnection()
+         :ServerControl.scope(folder).equals(ServerControl.scope(InPlaceServerService104.folder()));}
  private Map<String,String> state(){if(remote)return DedicatedPanelService75.remote();var d=new TreeMap<String,String>();var j=DedicatedPanelService75.local();for(var e:j.entrySet())if(e.getValue().isJsonPrimitive())d.put(e.getKey(),e.getValue().getAsString());return d;}
- private void save(){if(label==null)return;var p=DedicatedPanelService75.preferences();p.addProperty("label",label.getValue().trim());DedicatedPanelService75.save(p);}
+ private void save(){if(remote||label==null||!connected())return;var p=DedicatedPanelService75.preferences();p.addProperty("label",label.getValue().trim());DedicatedPanelService75.save(p);}
  private void request(String action){if(!connected())return;save();String value=label.getValue().trim();if(!value.matches("[A-Za-z0-9_-]{1,40}"))return;if(remote)DedicatedPanelService75.request(action,value);else DedicatedPanelService75.host("command",root(),action.toLowerCase(Locale.ROOT).replace('_','-'),"",value);}
  private Button button(String text,int x,int y,int size,Runnable callback){return addRenderableWidget(Button.builder(tr(text),b->callback.run()).bounds(x,y,size,20).build());}
  @Override protected void init(){actions.clear();w=Math.max(100,Math.min(560,width-24));left=(width-w)/2;int y=38,half=(w-4)/2;
-  label=addRenderableWidget(new EditBox(font,left+96,y,w-96,20,tr("release")));label.setMaxLength(40);String value="r2";try{value=DedicatedPanelService75.preferences().get("label").getAsString();}catch(Exception ignored){}label.setValue(value);y+=28;
+  label=addRenderableWidget(new EditBox(font,left+96,y,w-96,20,tr("release")));label.setMaxLength(40);String value=release;if(value.isBlank())try{value=DedicatedPanelService75.preferences().get("label").getAsString();}catch(Exception ignored){value="r2";}label.setValue(value);label.setResponder(text->release=text);y+=28;
   if(!remote){int third=(w-8)/3;button("publication",left,y,third,()->{save();minecraft.setScreen(new PublicationScreen79(this,root()));});button("https",left+third+4,y,third,()->minecraft.setScreen(new HttpsScreen78(this,root())));button("renew120",left+2*(third+4),y,third,()->minecraft.setScreen(new RenewalScreen85(this,root())));y+=26;}
   actions.put("STAGE",button("stage",left,y,w,()->request("STAGE")));y+=26;
   actions.put("COMMIT",button("commit",left,y,half,()->minecraft.setScreen(new ConfirmScreen(yes->{minecraft.setScreen(this);if(yes)request("COMMIT");},tr("commit"),tr("commit_confirm")))));actions.put("CANCEL",button("cancel",left+half+4,y,half,()->request("CANCEL")));y+=26;

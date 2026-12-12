@@ -10,6 +10,7 @@ import java.util.zip.*;
 public final class NeoForgeProjectTemplate {
     private NeoForgeProjectTemplate() {}
     public static final String GRADLE_VERSION="9.2.1";
+    public static final String NEOFORGE_VERSION="21.1.265";
     public static final String COMMIT="3bca8f1e0756c001e4b71f266c328d1568d29363";
     public static final String SOURCE="https://github.com/NeoForgeMDKs/MDK-1.21.1-ModDevGradle/tree/"+COMMIT;
     private static final String ARCHIVE_SHA256="74f2297d902a00ce67954649eedeefdb475b92396ea2a78d20d23adea169babc";
@@ -47,11 +48,11 @@ public final class NeoForgeProjectTemplate {
             String text=new String(e.getValue(),StandardCharsets.UTF_8);
             if(path.endsWith(".java")||path.endsWith(".json")||path.equals("gradle.properties"))text=text.replace("com.example.examplemod","com.example.mod_"+id).replace("examplemod",id);
             // Match the host's NeoForge baseline; retain the upstream build, plugin, mappings and runs.
-            if(path.equals("gradle.properties"))text=text.replace("neo_version=21.1.259","neo_version=21.1.235").replace("mod_name=Example Mod","mod_name="+id);
+            if(path.equals("gradle.properties"))text=text.replace("neo_version=21.1.259","neo_version="+NEOFORGE_VERSION).replace("mod_name=Example Mod","mod_name="+id);
             out.put(path,text);
         }
         out.put("genesis-project.properties","format=1\nlanguage=JAVA\nmod_version=1.0.0\nworkspace=imported_gradle\ngradle_task=build\n");
-        out.put("GENESIS-MDK.md","# NeoForge MDK\n\nOfficial source: "+SOURCE+"\nArchive SHA-256: "+ARCHIVE_SHA256+"\n\nOnly mod id/package/name and NeoForge baseline (21.1.235, matching MaRed) are customized.\nOriginal TEMPLATE_LICENSE.txt, wrapper, scripts, example registration, Config, client events, localization, metadata templates, datagen and publishing configuration are included.\n\nUse JDK 21. In Scripts: Ctrl+Alt+S saves all, Ctrl+B builds. First build needs network access for Gradle, mappings and dependencies. Output: build/libs/"+id+"-1.0.0.jar.\nExternal Windows command: gradlew.bat build; Linux/macOS: ./gradlew build. runClient/runServer launch separate instances.\nThe generated project is independent of MaRed. Existing projects are never converted.\n");
+        out.put("GENESIS-MDK.md","# NeoForge MDK\n\nOfficial source: "+SOURCE+"\nArchive SHA-256: "+ARCHIVE_SHA256+"\n\nThe mod id, package, name and NeoForge version ("+NEOFORGE_VERSION+") are customized.\nOriginal TEMPLATE_LICENSE.txt, wrapper, scripts, example registration, Config, client events, localization, metadata templates, datagen and publishing configuration are included.\n\nUse JDK 21. In Scripts: Ctrl+Alt+S saves all, Ctrl+B builds. First build needs network access for Gradle, mappings and dependencies. Output: build/libs/"+id+"-1.0.0.jar.\nExternal Windows command: gradlew.bat build; Linux/macOS: ./gradlew build. runClient/runServer launch separate instances.\nThe generated project is independent of MaRed. Existing projects are never converted.\n");
         return Collections.unmodifiableMap(out);
     }
 }

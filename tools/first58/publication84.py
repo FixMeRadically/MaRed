@@ -9,10 +9,8 @@ def run(project,root,action,input,side=None,label=None,ttl=None,ticket=None,fall
  seed,release=publication79.baseline(root,key,fallback,project);pair=safe(seed.parent)
  # Keep owner-version/address/auth checks from the normal publication route, before any signing.
  info=publication83.command(project,root,'com.fixmer.genesis.technology.server.remote.PublicationStatus79',seed)
- if release is not None and info['release']!=release or info['minecraft']!=settings['minecraft'] or info['neoforge']!=settings['neoforge'] or int(info['game'].rsplit(':',1)[1])!=int(settings['port']):raise ValueError('PUBLICATION79_BASELINE')
- if settings['auth']=='false':
-  from urllib.parse import urlsplit
-  if info['game'].rsplit(':',1)[0] not in {'localhost','127.0.0.1','[::1]'} or urlsplit(info['endpoint']).hostname not in {'localhost','127.0.0.1','::1'}:raise ValueError('PUBLICATION79_OFFLINE_LOOPBACK')
+ if release is not None and info['release']!=release or info['minecraft']!=settings['minecraft'] or info['neoforge']!=settings['neoforge'] or not base.published_port_matches(settings,info['game']):raise ValueError('PUBLICATION79_BASELINE')
+ if base.legacy_local_only(settings) and not base.local_routes(info['game'],info['endpoint']):raise ValueError('PUBLICATION79_OFFLINE_LOOPBACK')
  input=safe(input)
  if root/'generations'==input or root/'generations' in input.parents:raise ValueError('PUBLICATION79_LIVE_SOURCE')
  if action=='script-prepare':

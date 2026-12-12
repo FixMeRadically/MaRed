@@ -13,10 +13,32 @@ public final class ScriptHelpManual {
         public String copyText(){var s=new StringBuilder(title+"\n\n"+summary+"\n\n");for(var b:blocks)s.append(b.kind==Kind.CODE?"```\n"+b.text+"\n```":b.text).append("\n\n");return s.toString();}
     }
     private final List<Article> articles;
-    public ScriptHelpManual(List<Article> articles){if(articles.isEmpty())throw new IllegalArgumentException("Empty Help");this.articles=List.copyOf(articles);}
+    private final Map<String,Article> byId;
+    private final Map<String,String> searchText;
+    public ScriptHelpManual(List<Article> articles){
+        if(articles.isEmpty())throw new IllegalArgumentException("Empty Help");
+        this.articles=List.copyOf(articles);
+        var index=new HashMap<String,Article>();
+        var words=new HashMap<String,String>();
+        for(var article:this.articles){
+            if(index.putIfAbsent(article.id(),article)!=null)throw new IllegalArgumentException("Duplicate Help id");
+            words.put(article.id(),(article.group()+" "+article.keywords()+" "+article.copyText()).toLowerCase(Locale.ROOT));
+        }
+        byId=Map.copyOf(index);
+        searchText=Map.copyOf(words);
+    }
     public List<Article> articles(){return articles;}
-    public Article article(String id){return articles.stream().filter(a->a.id.equals(id)).findFirst().orElse(articles.get(0));}
-    public List<Article> search(String query){String q=Objects.requireNonNullElse(query,"").strip().toLowerCase(Locale.ROOT);String[] words=q.split("\\s+");return articles.stream().filter(a->{String text=(a.title+" "+a.group+" "+a.summary+" "+a.keywords+" "+a.copyText()).toLowerCase(Locale.ROOT);for(String word:words)if(!text.contains(word))return false;return true;}).toList();}
+    public Article article(String id){return id==null?articles.getFirst():byId.getOrDefault(id,articles.getFirst());}
+    public List<Article> search(String query){
+        String q=Objects.requireNonNullElse(query,"").strip().toLowerCase(Locale.ROOT);
+        if(q.isEmpty())return articles;
+        String[] words=q.split("\\s+");
+        return articles.stream().filter(a->{
+            String text=searchText.get(a.id());
+            for(String word:words)if(!text.contains(word))return false;
+            return true;
+        }).toList();
+    }
     public static ScriptHelpManual load(String language){return load133(language,"scripts");}
     public static ScriptHelpManual loadCommands133(String language){return load133(language,"commands");}
     private static ScriptHelpManual load133(String language,String mode){

@@ -33,12 +33,20 @@ public class ModDevDependenciesIntegrationTest {
   var s=store();var c=config().add(new ProjectDependencies.Dependency(ProjectDependencies.Mode.MOD,"g:self:1","demo","[1,)","required","BOTH"));
   var before=s.dependencyState("demo");assertThrows(IOException.class,()->s.setDependencies("demo",before,c));assertEquals(before,s.dependencyState("demo"));
  }
- @Test void detectorReadsOfficialMetadataAndEntrypointWithoutRunningGradle()throws Exception{
-  var s=store();var info=MinecraftProjectDetector.analyze(s.projectDirectory("demo"));assertEquals(MinecraftLoader.NEOFORGE,info.loader());assertEquals("demo",info.modId());assertEquals("[1.21.1]",info.minecraftVersion());assertEquals("[21.1.235,)",info.loaderVersion());assertEquals(ProjectType.MINECRAFT_MOD,info.projectType());assertEquals("com.example.mod_demo.ExampleMod",info.mainClass());
+ @Test void detectorReadsOfficialMetadataAndEntrypointWithoutRunningGradle() throws Exception {
+  var workspace = store();
+  var info = MinecraftProjectDetector.analyze(workspace.projectDirectory("demo"));
+  String neoForgeRange = "[" + NeoForgeProjectTemplate.NEOFORGE_VERSION + ",)";
+  assertEquals(MinecraftLoader.NEOFORGE, info.loader());
+  assertEquals("demo", info.modId());
+  assertEquals("[1.21.1]", info.minecraftVersion());
+  assertEquals(neoForgeRange, info.loaderVersion());
+  assertEquals(ProjectType.MINECRAFT_MOD, info.projectType());
+  assertEquals("com.example.mod_demo.ExampleMod", info.mainClass());
   assertTrue(info.structure().metadataFiles().contains(ProjectDependencies.TEMPLATE_TOML));
-  assertTrue(info.dependencies().contains("mod:neoforge:[21.1.235,) (required)"));
+  assertTrue(info.dependencies().contains("mod:neoforge:" + neoForgeRange + " (required)"));
   assertTrue(info.dependencies().contains("mod:minecraft:[1.21.1] (required)"));
-  assertTrue(info.dependencies().stream().noneMatch(d->d.startsWith("mod:demo:")));
+  assertTrue(info.dependencies().stream().noneMatch(dependency -> dependency.startsWith("mod:demo:")));
  }
  @Test void localLibrariesAndExportKeepTheOfficialBuildStandalone()throws Exception{
   var s=store();s.setDependencies("demo",s.dependencyState("demo"),new ProjectDependencies.Config(List.of(),List.of(),true));

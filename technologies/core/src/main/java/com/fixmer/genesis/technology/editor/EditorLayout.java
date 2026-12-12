@@ -17,14 +17,17 @@ public final class EditorLayout {
         return calculate(width,height,filesRatio,helpRatio,logsRatio,filesOpen,helpOpen,logsOpen,toolbarHeight,30);
     }
     public static Frame calculate(int width,int height,double filesRatio,double helpRatio,double logsRatio,boolean filesOpen,boolean helpOpen,boolean logsOpen,int toolbarHeight,int railWidth) {
+        return calculate(width,height,filesRatio,helpRatio,logsRatio,filesOpen,helpOpen,logsOpen,toolbarHeight,railWidth,true);
+    }
+    public static Frame calculate(int width,int height,double filesRatio,double helpRatio,double logsRatio,boolean filesOpen,boolean helpOpen,boolean logsOpen,int toolbarHeight,int railWidth,boolean documents) {
         int w=Math.max(0,width),h=Math.max(0,height),rail=Math.min(Math.max(0,railWidth),w),top=Math.min(Math.max(0,toolbarHeight),h),footer=Math.min(13,h-top);
         int bodyH=h-top-footer,available=w-rail;
         int sideBudget=Math.max(0,available-Math.min(140,available));
-        int fw=filesOpen?bounded(available*finite(filesRatio,.18),90,260):Math.min(14,sideBudget);
+        int fw=!documents?0:filesOpen?bounded(available*finite(filesRatio,.18),90,260):Math.min(14,sideBudget);
         int hw=helpOpen?bounded(available*finite(helpRatio,.29),160,400):0;
         if(fw+hw>sideBudget){int total=fw+hw;fw=(int)((long)fw*sideBudget/Math.max(1,total));hw=sideBudget-fw;}
         int centerW=available-fw-hw;
-        int logH=logsOpen?Math.min(Math.max(0,bodyH-55),bounded(bodyH*finite(logsRatio,.24),70,300)):Math.min(15,bodyH);
+        int logH=!documents?0:logsOpen?Math.min(Math.max(0,bodyH-55),bounded(bodyH*finite(logsRatio,.24),70,300)):Math.min(15,bodyH);
         return new Frame(new Rect(0,0,rail,h),new Rect(rail,0,available,top),
             new Rect(rail,top,fw,bodyH),new Rect(rail+fw,top,centerW,bodyH-logH),
             new Rect(rail+fw,top+bodyH-logH,centerW,logH),new Rect(w-hw,top,hw,bodyH),

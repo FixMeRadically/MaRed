@@ -61,7 +61,7 @@ public final class MaredClientEvents {
             x, y, BTN_W, BTN_H,
             Component.literal("MaRed"),
             0xFFFF55FF,
-            MaredScreenManager::openStudio);
+            MaredScreenManager::openWelcome);
         event.addListener(shellButton);
 
     }

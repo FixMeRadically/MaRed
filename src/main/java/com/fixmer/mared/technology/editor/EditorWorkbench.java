@@ -2,10 +2,19 @@ package com.fixmer.mared.technology.editor;
 
 import com.fixmer.genesis.technology.editor.EditorLayout;
 import com.fixmer.genesis.technology.editor.EditorLayout.Rect;
+import com.fixmer.genesis.technology.editor.WorkbenchLayout;
+import com.fixmer.genesis.technology.editor.NavigationHistory;
+import com.fixmer.genesis.technology.editor.WorkbenchTheme;
+import com.fixmer.genesis.technology.editor.WorkbenchTheme.Role;
+import com.fixmer.mared.technology.scripts.ScriptHelpBrowser;
+import com.fixmer.mared.gui2.launcher.MaredScreenManager;
 import com.fixmer.mared.MaredSettings;
 import com.fixmer.mared.MaredLang;
 import com.fixmer.mared.gui2.framework.core.*;
+import com.fixmer.mared.gui2.navigation.SpaceId;
 import com.fixmer.mared.gui2.runtime.RuntimeProvider;
+import com.fixmer.mared.gui2.framework.overlay.ContextMenuEntry;
+import com.fixmer.mared.gui2.framework.overlay.ContextMenuOverlay;
 import com.fixmer.mared.gui2.studio.StudioSession;
 import com.fixmer.mared.gui2.studio.action.StudioActions;
 import com.fixmer.mared.gui2.studio.panels.workspace.WorkspaceComponent;
@@ -30,39 +39,71 @@ public final class EditorWorkbench implements Disposable {
     private final com.fixmer.mared.technology.scripts.ScriptProjectEditor commands;
     private Direction direction145;
     private Section section145;
+    private record Location(Direction direction, String section) {}
+    private final NavigationHistory<Location> history = new NavigationHistory<>(32);
+    private WorkbenchLayout.Rows sectionRows;
+    private boolean revealSection;
+    private String chromeFocus;
+    private record Control(String id, Runnable action) {}
+    private final List<Control> controls = new ArrayList<>();
+
     private boolean serverTool145(){return section145!=null&&(section145.tool()==Tool.SERVER||section145.tool()==Tool.SUPERVISOR||section145.tool()==Tool.SERVER_TOOLS);}
-    public void enterDirection145(Direction direction){
-        if(direction145!=null&&section145!=null)prefs.creationSections145.put(direction145.id(),section145.id());
-        direction145=Objects.requireNonNull(direction);GenesisEditorVisuals.colors152(prefs,direction145);prefs.creationDirection145=direction.id();
-        selectSection145(CreationCatalog145.section(direction,prefs.creationSections145.get(direction.id())));
+    private boolean documentArea() { return nativeEditor133() || legacyCommands133; }
+    public void enterDirection145(Direction direction) {
+        Objects.requireNonNull(direction);
+        if (direction145 != direction)
+            navigate(new Location(direction, prefs.creationSections145.get(direction.id())), true);
     }
-    private void selectSection145(Section section){
-        if(section145!=null&&!section145.id().equals(section.id()))development151.close();section145=section;prefs.creationSections145.put(direction145.id(),section.id());
-        selected=section.tool()==Tool.COMMANDS||section.tool()==Tool.EXTENSIONS&&direction145==Direction.MAPS&&selected==0?0:1;prefs.selectedTab=selected;prefs.sourceTab133=selected;commandContext133=selected==0;
+    public void openServer() { navigate(new Location(Direction.SERVERS, "server"), true); }
+    private void selectSection145(Section section) { navigate(new Location(direction145, section.id()), true); }
+
+    private void navigate(Location location, boolean visit) {
+        if (location == null) return;
+        if (direction145 != location.direction()) railScroll = 0;
+        direction145 = location.direction();
+        var section = CreationCatalog145.section(direction145, location.section());
+        if (!section.equals(section145)) development151.close();
+        section145 = section;
+        prefs.creationDirection145 = direction145.id();
+        prefs.creationSections145.put(direction145.id(), section.id());
+        if (visit) history.visit(new Location(direction145, section.id()));
+        revealSection = true;
+        GenesisEditorVisuals.colors152(prefs, direction145);
+        selected=section.tool()==Tool.COMMANDS||section.tool()==Tool.EXTENSIONS&&direction145==Direction.MAPS&&selected==0?0:1;
+        prefs.selectedTab=selected;prefs.sourceTab133=selected;commandContext133=selected==0;
         legacyCommands133=false;showSharedProject=showLinks=showProjectSearch=false;pluginPanelId=null;settings=false;
-        sourceEditor().setReadOnly(false);sourceEditor().context145(direction145,section);session.actionContext().setCommandsActive(false);clearFocus();
+        sourceEditor().setReadOnly(false);sourceEditor().context145(direction145,section);
+        session.actionContext().setCommandsActive(false);clearFocus();
     }
+
     private String directionTitle145(){return MaredLang.get(direction145.key());}
     private String sectionTitle145(){return MaredLang.get(section145.key());}
-    private void sectionTabs145(MaredRenderContext ctx){
-        String breadcrumb=directionTitle145()+"  /  "+sectionTitle145()+"  ▾";
-        int x=frame.toolbar().x()+6;
-        int width=Math.min(ctx.font().width(breadcrumb)+12,frame.toolbar().width()-12);
-        button(ctx,new Rect(x,26,width,16),breadcrumb,wt("choose_section"),()->{
-            var entries=new ArrayList<com.fixmer.mared.gui2.framework.overlay.ContextMenuEntry>();
-            for(Section section:CreationCatalog145.sections(direction145)){
-                String label=MaredLang.get(section.key());
-                if(section.equals(section145))label="✓ "+label;
-                entries.add(com.fixmer.mared.gui2.framework.overlay.ContextMenuEntry.of(label,()->selectSection145(section)));
-            }
-            session.overlayManager().push(new com.fixmer.mared.gui2.framework.overlay.ContextMenuOverlay(x,44,entries).category(accent()));
-        });
+    private void chooseCollection(Rect anchor) {
+        var entries = new ArrayList<ContextMenuEntry>();
+        for (Direction direction : Direction.values()) {
+            String mark = direction == direction145 ? "✓ " : "";
+            entries.add(ContextMenuEntry.of(mark + MaredLang.get(direction.key()), () -> enterDirection145(direction)));
+        }
+        menu(anchor, entries);
     }
+
+    private void menu(Rect anchor, List<ContextMenuEntry> entries) {
+        session.overlayManager().push(new ContextMenuOverlay(anchor.x(), anchor.bottom() + 2, entries).category(accent()));
+    }
+
     public boolean canMirrorModel147(String id,String file){return !scripts.modelDraft147(id,file)&&!commands.modelDraft147(id,file);}
     private void showLinks147(boolean ai){selectSection145(CreationCatalog145.section(direction145,"tools147"));showLinks=true;links.setAi(ai);clearFocus();}
     private void codeSection147(){selectSection145(CreationCatalog145.section(direction145,direction145==Direction.MAPS&&selected==0?"commands":"scripts"));}
     private java.util.List<com.fixmer.mared.gui2.framework.overlay.ContextMenuEntry> toolEntries151(int x,int y){
         var entries=new ArrayList<com.fixmer.mared.gui2.framework.overlay.ContextMenuEntry>();
+        var runtime = RuntimeProvider.peek();
+        if (runtime != null) {
+            entries.add(ContextMenuEntry.of(MaredLang.get("mared.world.title"), () -> runtime.navigation().open(SpaceId.WORLD)));
+        }
+        var preview = com.fixmer.mared.technology.world.WorldPreviewLauncher.latest();
+        if (preview != null) {
+            entries.add(ContextMenuEntry.of(MaredLang.get("mared.world.preview.latest"), () -> MaredScreenManager.openWorldPreview(preview)));
+        }
         entries.add(com.fixmer.mared.gui2.framework.overlay.ContextMenuEntry.of(MaredLang.get("mared.tools147.code"),()->{codeSection147();sourceEditor().codeToolsMenu(x,y);}));
         entries.add(com.fixmer.mared.gui2.framework.overlay.ContextMenuEntry.of(MaredLang.get("mared.tools147.search"),()->{codeSection147();sourceEditor().searchProjectText();}));
         entries.add(com.fixmer.mared.gui2.framework.overlay.ContextMenuEntry.of(MaredLang.get("mared.tools147.snippets"),()->{codeSection147();sourceEditor().snippetsMenu(x,y);}));
@@ -87,7 +128,7 @@ public final class EditorWorkbench implements Disposable {
             button(ctx,new Rect(x,yy,w,22),entry.label(),entry.label(),entry.action());
         }
     }
-    private boolean modelTool146(){return section145!=null&&(section145.id().equals("models")||section145.id().equals("animations"));}
+    private boolean modelTool146(){return direction145!=Direction.MODS&&section145!=null&&(section145.id().equals("models")||section145.id().equals("animations"));}
     private void renderBlockbench146(MaredRenderContext ctx,Rect area){
         face(ctx.graphics(),area,panel(),prefs.depth);int x=area.x()+12,y=area.y()+12,w=Math.max(1,area.width()-24);
         ctx.graphics().drawString(ctx.font(),sectionTitle145()+" · Blockbench",x,y,text(),false);y+=22;
@@ -107,7 +148,11 @@ public final class EditorWorkbench implements Disposable {
     private boolean commandReference133,commandContext133,legacyCommands133;
     private boolean nativeEditor133(){return (selected<=1||showSharedProject)&&!legacyCommands133&&!serverTool145()&&!modelTool146()&&!toolCatalog147();}
     private com.fixmer.mared.technology.scripts.ScriptProjectEditor sourceEditor(){return selected==0||selected>1&&commandContext133?commands:scripts;}
-    private MaredComponent handbook(){if(legacyCommands133)return help;return selected==0&&commandReference133?help:nativeEditor133()?sourceEditor().guide():help;}
+    private MaredComponent handbook(){
+        return selected==0&&commandReference133?help:
+                nativeEditor133()||legacyCommands133?sourceEditor().guide():scripts.guide();
+    }
+    private MaredComponent focusBeforeHelp;
     private final ScriptLinksPanel links;
     private boolean showLinks;
     private boolean showProjectSearch,showSharedProject;
@@ -141,6 +186,8 @@ public final class EditorWorkbench implements Disposable {
         searchSubscriptions.add(controller.bus().subscribe(com.fixmer.mared.gui2.studio.events.StudioEvents.RequestProjectSearchEvent.class,event->openProjectSearch()));
         scripts=new com.fixmer.mared.technology.scripts.ScriptProjectEditor(session.overlayManager(),session.actionContext()::log);
         commands=new com.fixmer.mared.technology.scripts.ScriptProjectEditor(session.overlayManager(),session.actionContext()::log,true);commands.preferences(prefs);session.focusManager().attachTo(commands);session.focusManager().attachTo(commands.filesPane());session.focusManager().attachTo(commands.guide());session.focusManager().attachTo(commands.logsPane());
+        scripts.quickActions(()->session.executeAction(StudioActions.VIEW_COMMAND_PALETTE));
+        commands.quickActions(()->session.executeAction(StudioActions.VIEW_COMMAND_PALETTE));
         scripts.fileOpened147(()->{if(toolCatalog147())codeSection147();});commands.fileOpened147(()->{if(toolCatalog147())codeSection147();});
         scripts.preferences(prefs);session.focusManager().attachTo(scripts);session.focusManager().attachTo(scripts.filesPane());session.focusManager().attachTo(scripts.guide());session.focusManager().attachTo(scripts.logsPane());
         session.actions().register(new com.fixmer.mared.gui2.studio.action.EditorAction("genesis:scripts.new_project","mared.scripts.new_project","",ctx->!ctx.commandsActive()&&!serverTool145()&&!modelTool146()&&!toolCatalog147()&&!sourceEditor().readOnly(),ctx->sourceEditor().newProject()));
@@ -178,14 +225,14 @@ public final class EditorWorkbench implements Disposable {
         Direction initial=prefs.creationDirection145.isEmpty()?(selected==0?Direction.MAPS:Direction.MODS):Direction.fromId(prefs.creationDirection145);
         enterDirection145(initial);
     }
-    private void selectShared133(com.fixmer.mared.technology.workspace.live122.WorkspaceScreen122 shared){
+    private void selectShared133(com.fixmer.mared.technology.workspace.live122.WorkspaceEditorSession shared){
         boolean commands="COMMANDS".equals(shared.context132().get("mode133"));
         enterDirection145(commands?Direction.MAPS:Direction.fromId(shared.context132().getOrDefault("direction147","mods")));
         selectSection145(CreationCatalog145.section(direction145,commands?"commands":"scripts"));
     }
 
-    public void openShared132(com.fixmer.mared.technology.workspace.live122.WorkspaceScreen122 shared){selectShared133(shared);sourceEditor().joinShared132(shared);}
-    public void openSharedFile132(com.fixmer.mared.technology.workspace.live122.WorkspaceScreen122 shared,String path,int line){selectShared133(shared);sourceEditor().joinShared132(shared);sourceEditor().openSharedFile132(path,line);}
+    public void openShared132(com.fixmer.mared.technology.workspace.live122.WorkspaceEditorSession shared){selectShared133(shared);sourceEditor().joinShared132(shared);}
+    public void openSharedFile132(com.fixmer.mared.technology.workspace.live122.WorkspaceEditorSession shared,String path,int line){selectShared133(shared);sourceEditor().joinShared132(shared);sourceEditor().openSharedFile132(path,line);}
     private void buildScript(){if(sourceEditor().canBuildGradle()){if(prefs.scriptsAutoOpenLogs)prefs.logsOpen=true;sourceEditor().buildGradle();}}
     private void runScript(){boolean available=sourceEditor().canRunJava();sourceEditor().runJava();if(available&&prefs.scriptsAutoOpenLogs)prefs.logsOpen=true;}
     private WorkspaceComponent workspace(){return session.controller().workspacePanel().workspaceComponent();}
@@ -194,13 +241,19 @@ public final class EditorWorkbench implements Disposable {
     public void tick(float dt){if(serverTool145())development151.tick();scripts.tick();commands.tick();if(prefs.animation&&!MaredSettings.isReducedMotion())phase=(phase+Math.max(0,Math.min(.1,dt))*.18)%(Math.PI*2);}
     public void suspended(){drag=0;captured=null;help.cancelInteraction();links.cancelInteraction();projectSearch.cancelInteraction();session.pointerManager().releaseAll();session.focusManager().clear();}
     @Override public void dispose(){development151.close();suspended();searchSubscriptions.dispose();projectSearch.dispose();scripts.dispose();commands.dispose();prefs.save();}
-    private void layout(int w,int h){width=w;height=h;frame=EditorLayout.calculate(w,h,prefs.filesRatio,prefs.helpRatio,prefs.logsRatio,prefs.filesOpen&&!serverTool145(),helpColumn(),prefs.logsOpen&&!serverTool145(),(nativeEditor133())?76:46,Math.min(prefs.railWidth152,Math.max(34,w/3)));helpWindow=HelpWindowGeometry.calculate(w,h,prefs.helpWindowX,prefs.helpWindowY,prefs.helpWindowW,prefs.helpWindowH);}
+    private void layout(int w,int h){
+        width=w;height=h;
+        frame=EditorLayout.calculate(w,h,prefs.filesRatio,prefs.helpRatio,prefs.logsRatio,prefs.filesOpen,
+                helpColumn(),prefs.logsOpen,documentArea()?WorkbenchLayout.HEADER_HEIGHT:WorkbenchLayout.TITLE_HEIGHT,
+                Math.min(prefs.railWidth152,Math.max(34,w/3)),documentArea());
+        helpWindow=HelpWindowGeometry.calculate(w,h,prefs.helpWindowX,prefs.helpWindowY,prefs.helpWindowW,prefs.helpWindowH);
+    }
     private boolean helpColumn(){return settings||(prefs.helpOpen&&prefs.helpDocked);}
     private boolean helpFloating(){return prefs.helpOpen&&!prefs.helpDocked;}
     public void render(MaredRenderContext ctx){
         GenesisEditorVisuals.colors152(prefs,direction145);
         session.actionContext().runs().update(session.controller().consolePanel().consoleComponent().logPanel());
-        sourceEditor().setReadOnly(selected!=1&&showSharedProject);session.actionContext().setCommandsActive(legacyCommands133&&selected==0);layout(ctx.width(),ctx.height());buttons.clear();var g=ctx.graphics();var font=ctx.font();
+        sourceEditor().setReadOnly(selected!=1&&showSharedProject);session.actionContext().setCommandsActive(legacyCommands133&&selected==0);layout(ctx.width(),ctx.height());buttons.clear();controls.clear();var g=ctx.graphics();var font=ctx.font();
         if(width<260||height<150){g.fill(0,0,width,height,bg());g.drawString(font,EditorText.translate("Reduce GUI scale · Esc to return"),6,8,text(),false);return;}
         g.fill(0,0,width,height,bg());
         Rect editor=frame.editor();
@@ -213,11 +266,14 @@ public final class EditorWorkbench implements Disposable {
             g.disableScissor();
         }
         rail(ctx);toolbar(ctx);
-        if(!serverTool145())renderExplorer(ctx);
+        if(documentArea())renderExplorer(ctx);
         var plugin=pluginPanel();
         if(toolCatalog147()){renderTools147(ctx,editor.inset(3));}
         else if(modelTool146()){renderBlockbench146(ctx,editor.inset(3));}
-        else if(serverTool145()){renderServer145(ctx,new Rect(frame.toolbar().x(),editor.y(),frame.toolbar().width()-frame.help().width(),frame.status().y()-editor.y()).inset(3));}
+        else if(serverTool145()){
+            renderServer145(ctx,new Rect(frame.toolbar().x(),editor.y(),
+                    frame.toolbar().width()-frame.help().width(),frame.status().y()-editor.y()));
+        }
         else if(showProjectSearch){renderComponent(projectSearch,editor.inset(3),ctx);}
         else if(showSharedProject){renderComponent(sourceEditor(),editor.inset(3),ctx);}
         else if(showLinks||selected==4){renderComponent(links,editor.inset(3),ctx);}
@@ -238,9 +294,10 @@ public final class EditorWorkbench implements Disposable {
             g.drawString(font,EditorText.translate("This editor is planned for a later stage."),editor.x()+12,editor.y()+33,dim(),false);
             g.drawString(font,EditorText.translate("Your open documents remain in Commands / Scripts."),editor.x()+12,editor.y()+47,dim(),false);g.disableScissor();
         }
-        if(!serverTool145()){face(g,frame.logs(),panel(),prefs.depth);
+        if(documentArea()){face(g,frame.logs(),panel(),prefs.depth);
         Rect logHead=new Rect(frame.logs().x(),frame.logs().y(),frame.logs().width(),Math.min(15,frame.logs().height()));
-        button(ctx,new Rect(logHead.x()+2,logHead.y()+1,Math.min(90,Math.max(0,logHead.width()-4)),Math.max(0,logHead.height()-2)),(prefs.logsOpen?"v  ":"^  ")+EditorText.translate("LOGS"),"Expand / collapse logs",()->{prefs.logsOpen=!prefs.logsOpen;clearFocus();});
+        WorkbenchPaint.fill(g,logHead,header());
+        button(ctx,new Rect(logHead.x()+2,logHead.y()+1,Math.min(90,Math.max(0,logHead.width()-4)),Math.max(0,logHead.height()-2)),(prefs.logsOpen?"▾  ":"▸  ")+wt("output"),wt("output")+" · Ctrl+J",this::toggleOutput);
         if(selected!=1&&logHead.width()>225){
             var runs=session.actionContext().runs();
             int lx=logHead.x()+94;
@@ -254,21 +311,26 @@ public final class EditorWorkbench implements Disposable {
             face(g,frame.help(),panel(),prefs.depth);
             if(settings){g.enableScissor(frame.help().x(),frame.help().y(),frame.help().right(),frame.help().bottom());try{renderSettings(ctx);}finally{g.disableScissor();}}
             else {
-                button(ctx,new Rect(frame.help().x()+4,frame.help().y()+2,Math.max(1,frame.help().width()-28),16),"Open window","Open full handbook window",()->dockHelp(false));
-                button(ctx,new Rect(frame.help().right()-20,frame.help().y()+2,16,16),"x","Close handbook",this::closeHelp);
+                button(ctx,new Rect(frame.help().x()+4,frame.help().y()+2,Math.max(1,frame.help().width()-28),16),wt("float_help"),wt("float_help"),()->dockHelp(false));
+                button(ctx,new Rect(frame.help().right()-20,frame.help().y()+2,16,16),"×",wt("hide_help"),this::closeHelp);
                 help.setWide(false);
                 renderComponent(handbook(),new Rect(frame.help().x()+2,frame.help().y()+20,Math.max(0,frame.help().width()-4),Math.max(0,frame.help().height()-22)),ctx);
             }
         }
-        face(g,frame.status(),bg(),false);
+        face(g,frame.status(),WorkbenchTheme.blend(navigation(),accent(),.07f),false);
         var doc=nativeEditor133()?sourceEditor().document():workspace().editor().document();
         String state=nativeEditor133()?sourceEditor().state():workspace().isSaving()?"SAVING":workspace().isDirty()?"UNSAVED":"READY";
         String runStatus=nativeEditor133()?sourceEditor().runStatus():session.actionContext().runs().status();
-        String status="MARED / "+directionTitle145()+" / "+sectionTitle145()+"   ·   "+(runStatus.isEmpty()?"":runStatus+"   ·   ")+EditorText.translate(TABS[selected])+"   ·   "+EditorText.translate(state);
-        if(serverTool145())status="MARED / "+directionTitle145()+" / "+sectionTitle145();
-        g.drawString(font,font.plainSubstrByWidth(status,Math.max(0,frame.status().width()-105)),frame.status().x()+6,frame.status().y()+3,dim(),false);
-        if(!serverTool145()&&frame.status().width()>150)g.drawString(font,"Ln "+(doc.cursorLine()+1)+", Col "+(doc.cursorCol()+1),frame.status().right()-95,frame.status().y()+3,dim(),false);
-        divider(ctx,frame.rail().right(),30,frame.status().y(),true);
+        String status = serverTool145() ? sectionTitle145()
+                : showSharedProject && selected != 1 ? wt("read_only")
+                : (runStatus.isEmpty() ? "" : runStatus + "   ·   ") + EditorText.translate(state);
+        g.drawString(font,font.plainSubstrByWidth(status,Math.max(0,frame.status().width()-104)),
+                frame.status().x()+6,frame.status().y()+3,dim(),false);
+        if(!serverTool145()&&frame.status().width()>150) {
+            String position = MaredLang.format("mared.workbench.position", doc.cursorLine()+1, doc.cursorCol()+1);
+            g.drawString(font,position,frame.status().right()-font.width(position)-6,frame.status().y()+3,dim(),false);
+        }
+        divider(ctx,frame.rail().right(),WorkbenchLayout.HEADER_HEIGHT,frame.status().y(),true);
         if(!serverTool145())divider(ctx,frame.files().right(),frame.files().y(),frame.files().bottom(),prefs.filesOpen);
         if(helpColumn())divider(ctx,frame.help().x(),frame.help().y(),frame.help().bottom(),true);
         if(prefs.logsOpen&&!serverTool145())g.fill(frame.logs().x(),frame.logs().y(),frame.logs().right(),frame.logs().y()+1,drag==3?accent():edge());
@@ -284,7 +346,7 @@ public final class EditorWorkbench implements Disposable {
     }
     private void renderExplorer(MaredRenderContext ctx){
         Rect panelBounds=frame.files();
-        face(ctx.graphics(),panelBounds,panel(),prefs.depth);
+        face(ctx.graphics(),panelBounds,navigation(),prefs.depth);
         if(!prefs.filesOpen||panelBounds.width()<=25){
             button(ctx,new Rect(panelBounds.x(),panelBounds.y(),panelBounds.width(),
                     Math.min(22,panelBounds.height())),">",wt("show_files"),()->showExplorer(false));
@@ -296,70 +358,66 @@ public final class EditorWorkbench implements Disposable {
         int width=panelBounds.width()-6;
         int rowHeight=19;
         int collapseWidth=Math.min(19,width);
-        String heading=ctx.font().plainSubstrByWidth(wt("explorer_title"),Math.max(0,width-collapseWidth-8));
+        boolean create = nativeEditor133() && sourceEditor().canManageFiles() && width>=45;
+        int createWidth = create ? 20 : 0;
+        String heading = ctx.font().plainSubstrByWidth(wt("explorer_title"),
+                Math.max(0,width-collapseWidth-createWidth-8));
         ctx.graphics().drawString(ctx.font(),heading,x+3,y+5,text(),false);
-        button(ctx,new Rect(x+width-collapseWidth,y,collapseWidth,rowHeight),"<",wt("hide_files"),()->{
+        button(ctx,new Rect(x+width-collapseWidth,y,collapseWidth,rowHeight),"‹",wt("hide_files"),()->{
             prefs.filesOpen=false;
             clearFocus();
         });
-
-        int bodyY=y+rowHeight+2;
-        if(nativeEditor133()&&sourceEditor().canManageFiles()){
-            var editor=sourceEditor();
-            String fileLabel=wt("explorer_new_file");
-            String folderLabel=wt("explorer_new_folder");
-            int fileMin=ctx.font().width(fileLabel)+8;
-            int folderMin=ctx.font().width(folderLabel)+8;
-            boolean showFolder=editor.canCreateFolder();
-            boolean full=showFolder&&width>=fileMin+folderMin+3;
-            int folderWidth=full?folderMin:showFolder&&width>=52?22:0;
-            int fileWidth=width-(folderWidth==0?0:folderWidth+3);
-            button(ctx,new Rect(x,bodyY,fileWidth,rowHeight),fileWidth>=fileMin?fileLabel:"+",
-                    wt("explorer_new_file_hint"),editor::newFile);
-            if(folderWidth>0){
-                Rect folderButton=new Rect(x+fileWidth+3,bodyY,folderWidth,rowHeight);
-                button(ctx,folderButton,full?folderLabel:"",wt("explorer_new_folder_hint"),editor::newFolder);
-                if(!full){
-                    int iconX=folderButton.x()+(folderButton.width()-12)/2;
-                    int iconY=folderButton.y()+5;
-                    int color=folderButton.contains(ctx.mouseX(),ctx.mouseY())?text():dim();
-                    ctx.graphics().fill(iconX,iconY,iconX+5,iconY+2,color);
-                    ctx.graphics().renderOutline(iconX,iconY+1,12,8,color);
-                }
-            }
-            bodyY+=rowHeight+2;
+        if(create) {
+            Rect add = new Rect(x+width-collapseWidth-createWidth,y,createWidth,rowHeight);
+            button(ctx,add,"+",wt("create_item"),()->{
+                var editor = sourceEditor();
+                var entries = new ArrayList<ContextMenuEntry>();
+                entries.add(ContextMenuEntry.hotkey(wt("new_file"),"Ctrl+N",editor::newFile));
+                if(editor.canCreateFolder()) entries.add(ContextMenuEntry.of(wt("new_folder"),editor::newFolder));
+                menu(add,entries);
+            });
         }
+        int bodyY=y+rowHeight+2;
         int bodyHeight=Math.max(0,panelBounds.bottom()-bodyY-2);
         renderComponent(files(),new Rect(x,bodyY,width,bodyHeight),ctx);
     }
 
-    private void rail(MaredRenderContext ctx){
-        var g=ctx.graphics();face(g,frame.rail(),panel(),prefs.depth);
-        button(ctx,new Rect(3,3,Math.max(1,frame.rail().width()-6),25),frame.rail().width()>40?"Genesis":"","Return to Genesis",()->{suspended();RuntimeProvider.get().navigation().returnToGenesis();});
-        if(frame.rail().width()<=40)octahedron(g,15,15,8,phase,0xFFFFFFFF);
+    private void rail(MaredRenderContext ctx) {
+        var g=ctx.graphics();face(g,frame.rail(),navigation(),false);
+        var layout=WorkbenchLayout.sidebar(frame.rail());
+        railRow(ctx,layout.genesis(),"genesis","Genesis","genesis",accent(),false,()->showGenesis(false));
+        Rect direction=layout.direction().inset(1);
+        chrome(ctx,direction,"direction",direction.width()<62?"▾":directionTitle145()+"  ▾",
+                wt("choose_collection")+" · "+directionTitle145(),Role.NORMAL,true,()->chooseCollection(direction));
         var sections=CreationCatalog145.sections(direction145);
-        int start=34,bottom=Math.max(start,height-78),max=Math.max(0,sections.size()*24-(bottom-start));railScroll=Math.min(railScroll,max);
-        g.enableScissor(0,start,frame.rail().right(),bottom);
-        for(int i=0;i<sections.size();i++){
-            Section section=sections.get(i);int y=start+i*24-railScroll;if(y<start||y+20>bottom)continue;
-            String label=frame.rail().width()>64?ctx.font().plainSubstrByWidth(MaredLang.get(section.key()),Math.max(0,frame.rail().width()-34)):"";
-            Rect row=new Rect(3,y,Math.max(1,frame.rail().width()-6),20);
-            boolean active=section.id().equals(section145.id()),hover=row.contains(ctx.mouseX(),ctx.mouseY());
-            g.fill(row.x(),row.y(),row.right(),row.bottom(),active?selected():hover?hover():panel());
-            drawSection156(ctx,section.id(),8,y+3,active?accent():dim());
-            if(!label.isEmpty())g.drawString(ctx.font(),label,27,y+6,active?text():dim(),false);
-            buttons.add(new Button(row,label,MaredLang.get(section.key()),()->selectSection145(section),false));
-            if(section.id().equals(section145.id()))g.fill(0,y+4,2,y+16,accent());
+        sectionRows=WorkbenchLayout.rows(layout.rows(),sections.size(),railScroll);
+        if (revealSection) {
+            sectionRows=WorkbenchLayout.rows(layout.rows(),sections.size(),sectionRows.reveal(sections.indexOf(section145)));
+            revealSection=false;
         }
-        g.disableScissor();
-        button(ctx,new Rect(3,Math.max(34,height-73),Math.max(1,frame.rail().width()-6),20),frame.rail().width()>40?"Workspace":"W",MaredLang.get("mared.creation145.workspace"),()->{suspended();com.fixmer.mared.gui2.development.DevelopmentNavigation129.open(com.fixmer.mared.gui2.development.DevelopmentHub129.Section.TEAM);});
-        button(ctx,new Rect(3,Math.max(56,height-49),Math.max(1,frame.rail().width()-6),20),frame.rail().width()>40?wt("help"):"?",wt("help"),this::toggleHelp);
-        button(ctx,new Rect(3,Math.max(78,height-25),Math.max(1,frame.rail().width()-6),20),frame.rail().width()>40?wt("editor_settings"):"*",wt("editor_settings"),this::openAllSettings);
+        railScroll=sectionRows.first();
+        for(int i=railScroll;i<railScroll+sectionRows.count();i++) {
+            Section section=sections.get(i);
+            boolean active=section.equals(section145);
+            railRow(ctx,sectionRows.at(i),"section."+section.id(),MaredLang.get(section.key()),section.id(),
+                    active?accent():dim(),active,()->{if(!section.equals(section145))selectSection145(section);});
+        }
+        railRow(ctx,layout.workspace(),"workspace",wt("workspace"),"workspace",text(),false,this::openTeam);
     }
-    private void drawSection156(MaredRenderContext ctx,String id,int x,int y,int color){
-        var shape=com.fixmer.genesis.technology.editor.SectionIcons156.shape(id);
-        for(int row=0;row<shape.size();row++){String pixels=shape.get(row);for(int col=0;col<pixels.length();col++)if(pixels.charAt(col)=='#')ctx.graphics().fill(x+col,y+row,x+col+1,y+row+1,color);}
+
+    private void showGenesis(boolean guide) {
+        if (!RuntimeProvider.isInstalled()) return;
+        suspended();
+        MaredScreenManager.openGenesis(guide);
     }
+
+    private void openTeam() {
+        suspended();
+        if (nativeEditor133()) sourceEditor().openWorkspace();
+        else com.fixmer.mared.gui2.development.DevelopmentNavigation129.open(
+                com.fixmer.mared.gui2.development.DevelopmentHub129.Section.TEAM);
+    }
+
     private void openProjectSearch(){if(nativeEditor133()&&!legacyCommands133){sourceEditor().searchProjectText();return;}showSharedProject=false;sourceEditor().setReadOnly(false);selected=0;session.actionContext().setCommandsActive(true);prefs.selectedTab=0;showLinks=false;pluginPanelId=null;showProjectSearch=true;clearFocus();session.focusManager().request(projectSearch);projectSearch.focusQuery();}
     private void closeProjectSearch(){showProjectSearch=false;clearFocus();workspace().requestFocus();}
     private String wt(String key){return MaredLang.get("mared.workbench."+key);}
@@ -420,64 +478,73 @@ public final class EditorWorkbench implements Disposable {
         if(nativeEditor133()){if(key.equals("file_menu"))sourceEditor().fileMenu(x,y);else{sourceEditor().runMenu(x,y);}}
         else commandMenu(x,y,key.equals("run_menu"));
     }
-    private void toolbar(MaredRenderContext ctx){
-        face(ctx.graphics(),frame.toolbar(),panel(),prefs.depth);int x=frame.toolbar().x()+6;
-        String helpLabel=wt("help");
-        int helpW=Math.min(70,Math.max(40,ctx.font().width(helpLabel)+8));
-        int scriptReserve=selected==1&&sourceEditor().hasProject()?65:0;
-        int menuRight=frame.toolbar().right()-helpW-paletteWidth(ctx)-13;
-        if(serverTool145()){sectionTabs145(ctx);toolbarAccess(ctx,helpW);return;}
-        String[] menuKeys={"file_menu","project_menu","run_menu","view_menu"};
-        for(int i=0;i<menuKeys.length;i++){
-            String key=menuKeys[i];int ww=Math.max(36,ctx.font().width(wt(key))+14),xx=x;
-            if(x+ww+(i<menuKeys.length-1?23:0)>menuRight-scriptReserve){
-                int first=i;button(ctx,new Rect(x,3,20,16),"…",wt("more_menus"),()->{
-                    var entries=new ArrayList<com.fixmer.mared.gui2.framework.overlay.ContextMenuEntry>();
-                    for(int j=first;j<menuKeys.length;j++){String remaining=menuKeys[j];entries.add(com.fixmer.mared.gui2.framework.overlay.ContextMenuEntry.of(wt(remaining),()->openMenu(remaining,xx,22)));}
-                    session.overlayManager().push(new com.fixmer.mared.gui2.framework.overlay.ContextMenuOverlay(xx,22,entries).category(accent()));
-                });x+=23;break;
-            }
-            button(ctx,new Rect(x,3,ww,16),wt(key),wt(key),()->openMenu(key,xx,22));x+=ww+3;
+    private void toolbar(MaredRenderContext ctx) {
+        Rect area=frame.toolbar();
+        boolean source=nativeEditor133();
+        boolean hasRun=source&&sourceEditor().hasProject()&&!sourceEditor().readOnly();
+        var layout=WorkbenchLayout.chrome(area,hasRun);
+        var g=ctx.graphics();
+        g.fillGradient(area.x(),area.y(),area.right(),area.bottom(),header(),navigation());
+        g.fill(area.x(),area.bottom()-1,area.right(),area.bottom(),edge());
+        chrome(ctx,layout.back(),"back","‹",wt("back"),Role.QUIET,history.canBack(),()->navigate(history.back(),false));
+        chrome(ctx,layout.forward(),"forward","›",wt("forward"),Role.QUIET,history.canForward(),()->navigate(history.forward(),false));
+        boolean files=source&&sourceEditor().canBrowseFiles();
+        chrome(ctx,layout.search(),"quick",files?wt("quick_files"):wt("actions_hint"),
+                files?wt("quick_files_hint"):wt("actions_hint"),Role.NORMAL,true,this::quickAccess);
+        chrome(ctx,layout.more(),"more","…",wt("more_menus"),Role.QUIET,true,()->moreMenu(layout.more()));
+        if(documentArea()){
+            var project=layout.project();
+            String label=source&&sourceEditor().hasProject()?sourceEditor().projectName():wt("open_project");
+            chrome(ctx,project,"project",label+"  ▾",wt("project_menu"),Role.QUIET,true,()->projectMenu(project.x(),project.bottom()+2));
         }
-        if(showSharedProject&&selected!=1){int ww=ctx.font().width(wt("read_only"))+10;if(x+ww<menuRight)ctx.graphics().drawString(ctx.font(),wt("read_only"),x+4,7,dim(),false);}
-        else if(selected<=1&&!legacyCommands133&&!serverTool145()&&!modelTool146()&&!toolCatalog147()){
-            if(sourceEditor().hasProject()){
-                int saveW=ctx.font().width(wt("save"))+12;
-                if(x+saveW+3+48<menuRight){button(ctx,new Rect(x,3,saveW,16),wt("save"),wt("save"),sourceEditor()::saveAll);x+=saveW+3;}
-                int launchW=Math.min(Math.min(130,Math.max(38,ctx.font().width(sourceEditor().launchLabel())+12)),Math.max(20,menuRight-x-21));
-                if(x+launchW+20<menuRight){int xx=x;
-                    button(ctx,new Rect(x,3,launchW,16),launchW<42?"▶":com.fixmer.mared.gui2.framework.render.TextUtils.ellipsize(ctx.font(),sourceEditor().launchLabel(),launchW-8),sourceEditor().launchLabel(),()->{if(prefs.scriptsAutoOpenLogs)prefs.logsOpen=true;sourceEditor().launchPrimary();});
-                    button(ctx,new Rect(x+launchW+1,3,17,16),"▾",MaredLang.get("mared.scripts.launch_choose"),()->sourceEditor().launchMenu(xx,22));x+=launchW+21;
-                }else if(x+20<menuRight){int xx=x;button(ctx,new Rect(x,3,18,16),"▾",MaredLang.get("mared.scripts.launch_choose"),()->sourceEditor().launchMenu(xx,22));x+=21;}
-                if(sourceEditor().canStopPrimary()){int stopW=ctx.font().width(wt("stop"))+12;if(x+stopW<menuRight)button(ctx,new Rect(x,3,stopW,16),wt("stop"),wt("stop"),sourceEditor()::stopPrimary);}
-            }
-
-        }
-        String caption=legacyCommands133?"Commands":sourceEditor().hasProject()?sourceEditor().projectName():wt("no_project");
-        if(x+ctx.font().width(caption)+12<menuRight)ctx.graphics().drawString(ctx.font(),caption,x+6,7,dim(),false);
-        toolbarAccess(ctx,helpW);
-        sectionTabs145(ctx);
-        if(nativeEditor133()){
-            int available=frame.toolbar().width()-12;
-            int fileWidth=(available-4)/2;
-            button(ctx,new Rect(frame.toolbar().x()+6,50,fileWidth,20),wt("quick_files"),
-                    wt("quick_files_hint"),sourceEditor()::searchFiles);
-            button(ctx,new Rect(frame.toolbar().x()+10+fileWidth,50,available-fileWidth-4,20),
-                    wt("quick_project"),wt("quick_project_hint"),sourceEditor()::searchProjectText);
+        if(hasRun){
+            var run=layout.run();
+            boolean stop=sourceEditor().canStopPrimary();
+            String label=run.width()<48?(stop?"■":"▶"):stop?wt("stop"):"▶ "+sourceEditor().launchLabel();
+            chrome(ctx,run,"run",label,wt("primary_action")+" · F5",Role.PRIMARY,
+                    stop||sourceEditor().canLaunchPrimary(),()->primaryAction(run));
+            var options=layout.runOptions();
+            chrome(ctx,options,"run-options","▾",MaredLang.get("mared.scripts.launch_choose"),
+                    Role.NORMAL,true,()->sourceEditor().launchMenu(run.x(),options.bottom()+2));
         }
     }
 
-    private int paletteWidth(MaredRenderContext ctx){
-        return frame.toolbar().width()<300?26:Math.min(100,ctx.font().width(wt("actions"))+14);
+    private void quickAccess() {
+        if(nativeEditor133()&&sourceEditor().canBrowseFiles())sourceEditor().searchFiles();
+        else session.executeAction(StudioActions.VIEW_COMMAND_PALETTE);
     }
 
-    private void toolbarAccess(MaredRenderContext ctx,int helpWidth){
-        int right=frame.toolbar().right()-5;
-        button(ctx,new Rect(right-helpWidth,3,helpWidth,16),wt("help"),wt("help")+" · F1",this::toggleHelp);
-        int paletteWidth=paletteWidth(ctx);
-        button(ctx,new Rect(right-helpWidth-paletteWidth-4,3,paletteWidth,16),
-                frame.toolbar().width()<300?">_":wt("actions"),wt("actions_hint"),
-                ()->session.executeAction(StudioActions.VIEW_COMMAND_PALETTE));
+    private void primaryAction(Rect run) {
+        if(!nativeEditor133()||sourceEditor().readOnly()||!sourceEditor().hasProject())return;
+        var editor=sourceEditor();
+        if(editor.canStopPrimary())editor.stopPrimary();
+        else if(editor.canLaunchPrimary()){
+            if(prefs.scriptsAutoOpenLogs)prefs.logsOpen=true;
+            editor.launchPrimary();
+        }else editor.launchMenu(run.x(),run.bottom()+2);
+    }
+
+    private void toggleOutput() {
+        prefs.logsOpen=!prefs.logsOpen;
+        clearFocus();
+    }
+
+    private void moreMenu(Rect anchor) {
+        int x=anchor.x(),y=anchor.bottom()+2;
+        var entries=new ArrayList<ContextMenuEntry>();
+        if(documentArea())for(String key:List.of("file_menu","run_menu","view_menu"))
+            entries.add(ContextMenuEntry.of(wt(key),()->openMenu(key,x,y)));
+        if (direction145 == Direction.MODS && nativeEditor133()) {
+            var actions = sourceEditor().modSectionActions(section145.id(), x, y);
+            if (!actions.isEmpty()) {
+                entries.add(ContextMenuEntry.divider());
+                entries.addAll(actions);
+            }
+        }
+        entries.add(ContextMenuEntry.hotkey(wt("help"),"F1",this::toggleHelp));
+        entries.add(ContextMenuEntry.of(wt("editor_settings"),this::openAllSettings));
+        entries.add(ContextMenuEntry.of(MaredLang.get("mared.genesis.home.show"),()->showGenesis(true)));
+        menu(anchor,entries);
     }
 
     private void renderSettings(MaredRenderContext ctx){
@@ -494,8 +561,7 @@ public final class EditorWorkbench implements Disposable {
     public void openAllSettings(){
         if(nativeEditor133()){
             var mc=net.minecraft.client.Minecraft.getInstance();
-            if(mc.screen instanceof com.fixmer.mared.gui2.shell.MaredShellScreen shell)shell.suspendForSettings();
-            mc.setScreen(new com.fixmer.mared.gui2.settings.MaredSettingsScreen(mc.screen,prefs,()->sourceEditor().trimLogs(),action->{
+            MaredScreenManager.open(new com.fixmer.mared.gui2.settings.MaredSettingsScreen(mc.screen,prefs,()->sourceEditor().trimLogs(),action->{
                 if(action.equals("dependencies"))sourceEditor().manageDependencies();else if(action.equals("check"))sourceEditor().checkBuildTools();else if(action.startsWith("build_"))sourceEditor().configureBuildOption(action);else sourceEditor().configureBuildTool(action);
             },selected==0));
         }else session.executeAction(StudioActions.VIEW_SETTINGS);
@@ -512,13 +578,25 @@ public final class EditorWorkbench implements Disposable {
     }
     private void focusHelp(){
         clearFocus();
-        if(prefs.helpOpen&&(nativeEditor133()))session.focusManager().request(handbook());
+        if(prefs.helpOpen)session.focusManager().request(handbook());
     }
-    private void toggleHelp(){commandReference133=false;prefs.helpOpen=!prefs.helpOpen;settings=false;focusHelp();}
+    private void toggleHelp(){
+        if(prefs.helpOpen){closeHelp();return;}
+        focusBeforeHelp=session.focusManager().owner();
+        commandReference133=false;
+        prefs.helpOpen=true;settings=false;
+        if(handbook() instanceof ScriptHelpBrowser browser&&serverTool145())
+            browser.openArticle(section145.id().equals("server_rights")?"permissions051":"server156");
+        focusHelp();
+    }
     private void dockHelp(boolean docked){
         prefs.helpDocked=docked;prefs.helpOpen=true;settings=false;help.cancelInteraction();focusHelp();
     }
-    private void closeHelp(){prefs.helpOpen=false;help.cancelInteraction();clearFocus();}
+    private void closeHelp(){
+        prefs.helpOpen=false;help.cancelInteraction();clearFocus();
+        if(focusBeforeHelp!=null&&visible().contains(focusBeforeHelp))session.focusManager().request(focusBeforeHelp);
+        focusBeforeHelp=null;
+    }
     private void beginWindowDrag(int kind,double mx,double my){
         clearFocus();help.cancelInteraction();drag=kind;dragWindow=helpWindow;dragMouseX=mx;dragMouseY=my;
     }
@@ -528,9 +606,10 @@ public final class EditorWorkbench implements Disposable {
         buildingHelpWindow=true;
         try {
             EditorDialogStyle.active(LOGIC).panel(g,r.x(),r.y(),r.width(),r.height());
-            g.drawString(ctx.font(),ctx.font().plainSubstrByWidth((nativeEditor133()?MaredLang.get("mared.scripts.guide"):EditorText.translate("Command handbook")),Math.max(0,r.width()-141)),r.x()+10,r.y()+10,text(),false);
-            button(ctx,new Rect(r.right()-125,r.y()+3,100,16),"Dock right","Show compact handbook panel",()->dockHelp(true));
-            button(ctx,new Rect(r.right()-21,r.y()+3,16,16),"x","Close handbook",this::closeHelp);
+            WorkbenchPaint.fill(g,new Rect(r.x()+1,r.y()+1,r.width()-2,20),header());
+            g.drawString(ctx.font(),ctx.font().plainSubstrByWidth(handbook()==help?EditorText.translate("Command handbook"):wt("help"),Math.max(0,r.width()-141)),r.x()+10,r.y()+7,text(),false);
+            button(ctx,new Rect(r.right()-125,r.y()+3,100,16),wt("dock_help"),wt("dock_help"),()->dockHelp(true));
+            button(ctx,new Rect(r.right()-21,r.y()+3,16,16),"×",wt("hide_help"),this::closeHelp);
             help.setWide(true);
             renderComponent(handbook(),new Rect(r.x()+3,r.y()+23,Math.max(0,r.width()-6),Math.max(0,r.height()-35)),ctx);
             g.fill(r.right()-11,r.bottom()-4,r.right()-3,r.bottom()-3,dim());
@@ -543,9 +622,22 @@ public final class EditorWorkbench implements Disposable {
     private void button(MaredRenderContext ctx,Rect r,String label,String hint,Runnable action){
         if(r.width()<1||r.height()<1)return;
         label=EditorText.translate(label);hint=EditorText.translate(hint);
-        boolean hover=r.contains(ctx.mouseX(),ctx.mouseY());if(hover)face(ctx.graphics(),r,raised(),prefs.depth);
-        String text=ctx.font().plainSubstrByWidth(label,Math.max(0,r.width()-4));ctx.graphics().drawString(ctx.font(),text,r.x()+(r.width()-ctx.font().width(text))/2,r.y()+(r.height()-8)/2,hover?text():dim(),false);
+        WorkbenchPaint.control(ctx.graphics(),ctx.font(),r,label,Role.QUIET,true,r.contains(ctx.mouseX(),ctx.mouseY()),false);
         buttons.add(new Button(r,label,hint,action,buildingHelpWindow));
+    }
+    private void chrome(MaredRenderContext ctx,Rect r,String id,String label,String hint,Role role,boolean enabled,Runnable action){
+        if(r.width()<1||r.height()<1)return;
+        WorkbenchPaint.control(ctx.graphics(),ctx.font(),r,label,role,enabled,r.contains(ctx.mouseX(),ctx.mouseY()),id.equals(chromeFocus));
+        if(enabled){
+            controls.add(new Control(id,action));
+            buttons.add(new Button(r,label,hint,action,false));
+        }
+    }
+    private void railRow(MaredRenderContext ctx,Rect area,String id,String label,String icon,int color,boolean active,Runnable action){
+        if(area.width()<1||area.height()<1)return;
+        WorkbenchPaint.row(ctx.graphics(),ctx.font(),area,label,icon,color,active,area.contains(ctx.mouseX(),ctx.mouseY()),id.equals(chromeFocus));
+        controls.add(new Control(id,action));
+        buttons.add(new Button(area,label,label,action,false));
     }
     private void renderComponent(MaredComponent c,Rect r,MaredRenderContext ctx){
         if(r.width()<1||r.height()<1)return;
@@ -555,8 +647,8 @@ public final class EditorWorkbench implements Disposable {
         if(c.isFocused())ctx.graphics().renderOutline(r.x(),r.y(),r.width(),r.height(),text());
     }
     private void divider(MaredRenderContext ctx,int x,int y,int bottom,boolean resizable){boolean hover=resizable&&Math.abs(ctx.mouseX()-x)<=2&&ctx.mouseY()>=y&&ctx.mouseY()<bottom;ctx.graphics().fill(x,y,x+1,bottom,hover?accent():edge());}
-    private void clearFocus(){if(!showProjectSearch)projectSearch.cancelInteraction();captured=null;session.pointerManager().releaseAll();session.focusManager().clear();}
-    private List<MaredComponent> visible(){var result=new ArrayList<MaredComponent>(4);if(prefs.filesOpen&&!serverTool145())result.add(files());var plugin=pluginPanel();if(serverTool145())result.add(development151);else if(showProjectSearch)result.add(projectSearch);else if(showSharedProject)result.add(sourceEditor());else if(showLinks||selected==4)result.add(links);else if(plugin!=null)result.add(plugin.component());else if(selected<=1&&!legacyCommands133&&!serverTool145()&&!modelTool146()&&!toolCatalog147())result.add(sourceEditor());else if(selected==0)result.add(workspace());if(prefs.logsOpen&&!serverTool145())result.add(logs());if(prefs.helpOpen&&!settings)result.add(handbook());return result;}
+    private void clearFocus(){if(!showProjectSearch)projectSearch.cancelInteraction();captured=null;chromeFocus=null;session.pointerManager().releaseAll();session.focusManager().clear();}
+    private List<MaredComponent> visible(){var result=new ArrayList<MaredComponent>(4);if(prefs.filesOpen&&documentArea())result.add(files());var plugin=pluginPanel();if(serverTool145())result.add(development151);else if(showProjectSearch)result.add(projectSearch);else if(showSharedProject)result.add(sourceEditor());else if(showLinks||selected==4)result.add(links);else if(plugin!=null)result.add(plugin.component());else if(selected<=1&&!legacyCommands133&&!serverTool145()&&!modelTool146()&&!toolCatalog147())result.add(sourceEditor());else if(selected==0)result.add(workspace());if(prefs.logsOpen&&documentArea())result.add(logs());if(prefs.helpOpen&&!settings)result.add(handbook());return result;}
     public boolean click(double mx,double my,int button){
         if(frame==null)return false;
         if(session.overlayManager().mouseClicked(mx,my,button)||session.overlayManager().shouldBlockGenericInput())return true;
@@ -569,16 +661,17 @@ public final class EditorWorkbench implements Disposable {
             if(handbook().mouseClicked(mx,my,button))captured=handbook();
             return true;
         }
-        if(button==0&&Math.abs(mx-frame.rail().right())<=3&&my>=30&&my<frame.status().y()){drag=6;clearFocus();return true;}
+        if(button==0&&Math.abs(mx-frame.rail().right())<=3&&my>=WorkbenchLayout.HEADER_HEIGHT&&my<frame.status().y()){drag=6;clearFocus();return true;}
         if(button==0){
             // Header buttons have priority over neighbouring resize handles.
-            for(Button b:buttons)if(!b.floating&&b.bounds.contains(mx,my)){b.action.run();return true;}
+            for(Button b:buttons)if(!b.floating&&b.bounds.contains(mx,my)){chromeFocus=null;b.action.run();return true;}
             if(my>=frame.files().y()&&my<frame.files().bottom()){
-                if(!serverTool145()&&prefs.filesOpen&&Math.abs(mx-frame.files().right())<=3){drag=1;clearFocus();return true;}
+                if(documentArea()&&prefs.filesOpen&&Math.abs(mx-frame.files().right())<=3){drag=1;clearFocus();return true;}
                 if(helpColumn()&&Math.abs(mx-frame.help().x())<=3){drag=2;clearFocus();return true;}
             }
-            if(!serverTool145()&&prefs.logsOpen&&mx>=frame.logs().x()&&mx<frame.logs().right()&&Math.abs(my-frame.logs().y())<=3){drag=3;clearFocus();return true;}
+            if(documentArea()&&prefs.logsOpen&&mx>=frame.logs().x()&&mx<frame.logs().right()&&Math.abs(my-frame.logs().y())<=3){drag=3;clearFocus();return true;}
         }
+        chromeFocus=null;
         for(var c:visible())if(!(c==handbook()&&helpFloating())&&c.mouseClicked(mx,my,button)){captured=c;return true;}
         clearFocus();return true;
     }
@@ -609,7 +702,11 @@ public final class EditorWorkbench implements Disposable {
         if(session.overlayManager().mouseScrolled(mx,my,dx,dy)||session.overlayManager().shouldBlockGenericInput())return true;
         if(helpFloating()&&helpWindow!=null&&helpWindow.contains(mx,my)){handbook().mouseScrolled(mx,my,dx,dy);return true;}
         if(frame!=null&&toolCatalog147()&&frame.editor().contains(mx,my)){toolsScroll151=Math.max(0,Math.min(toolsMax151,toolsScroll151+(int)(-dy*26)));return true;}
-        if(frame!=null&&frame.rail().contains(mx,my)){railScroll=Math.max(0,railScroll+(dy<0?22:dy>0?-22:0));return true;}
+        if(sectionRows!=null&&sectionRows.bounds().contains(mx,my)){
+            railScroll=Math.clamp(railScroll-(int)Math.signum(dy),0,sectionRows.size()-sectionRows.count());
+            chromeFocus=null;
+            return true;
+        }
         if(frame!=null&&settings&&frame.help().contains(mx,my)){settingsScroll=Math.max(0,Math.min(Math.max(0,197-frame.help().height()),settingsScroll+(dy<0?22:dy>0?-22:0)));return true;}
         for(var c:visible())if(c.mouseScrolled(mx,my,dx,dy))return true;return false;
     }
@@ -619,11 +716,47 @@ public final class EditorWorkbench implements Disposable {
                 .filter(pane->pane!=files()||frame.files().width()>25)
                 .filter(pane->pane!=logs()||frame.logs().height()>20)
                 .toList();
-        if(panes.isEmpty())return false;
-        int current=panes.indexOf(session.focusManager().owner());
-        int next=current<0?(reverse?panes.size()-1:0):Math.floorMod(current+(reverse?-1:1),panes.size());
-        session.focusManager().request(panes.get(next));
+        int offset=controls.isEmpty()?0:1;
+        int count=panes.size()+offset;
+        if(count==0)return false;
+        int pane=panes.indexOf(session.focusManager().owner());
+        int current=chromeFocus!=null&&offset>0?0:pane<0?-1:pane+offset;
+        int next=current<0?(reverse?count-1:0):Math.floorMod(current+(reverse?-1:1),count);
+        clearFocus();
+        if(next<offset)chromeFocus=controls.getFirst().id();
+        else session.focusManager().request(panes.get(next-offset));
         return true;
+    }
+
+    private boolean keyboardControls(int key,int mods) {
+        if(chromeFocus==null)return false;
+        if(key==GLFW.GLFW_KEY_ESCAPE){chromeFocus=null;return true;}
+        if(key==GLFW.GLFW_KEY_TAB&&sectionRows!=null&&sectionRows.count()>0){
+            int step=(mods&GLFW.GLFW_MOD_SHIFT)!=0?-1:1;
+            var sections=CreationCatalog145.sections(direction145);
+            int next=-1;
+            if("direction".equals(chromeFocus)&&step>0)next=0;
+            else if("workspace".equals(chromeFocus)&&step<0)next=sections.size()-1;
+            else for(int i=0;i<sections.size();i++)if(("section."+sections.get(i).id()).equals(chromeFocus)){next=i+step;break;}
+            if(next>=0&&next<sections.size()){
+                chromeFocus="section."+sections.get(next).id();
+                railScroll=sectionRows.reveal(next);
+                return true;
+            }
+        }
+        for(int i=0;i<controls.size();i++)if(controls.get(i).id().equals(chromeFocus)){
+            if(key==GLFW.GLFW_KEY_TAB){
+                int step=(mods&GLFW.GLFW_MOD_SHIFT)!=0?-1:1;
+                chromeFocus=controls.get(Math.floorMod(i+step,controls.size())).id();
+                return true;
+            }
+            if(mods==0&&(key==GLFW.GLFW_KEY_ENTER||key==GLFW.GLFW_KEY_KP_ENTER||key==GLFW.GLFW_KEY_SPACE)){
+                controls.get(i).action().run();
+                return true;
+            }
+            break;
+        }
+        return false;
     }
 
     public boolean key(int key,int scan,int mods){
@@ -633,6 +766,24 @@ public final class EditorWorkbench implements Disposable {
         if(key==GLFW.GLFW_KEY_P&&commandModifiers==(GLFW.GLFW_MOD_CONTROL|GLFW.GLFW_MOD_SHIFT)){
             return session.executeAction(StudioActions.VIEW_COMMAND_PALETTE);
         }
+        if(commandModifiers==GLFW.GLFW_MOD_ALT&&(key==GLFW.GLFW_KEY_LEFT||key==GLFW.GLFW_KEY_RIGHT)){
+            navigate(key==GLFW.GLFW_KEY_LEFT?history.back():history.forward(),false);
+            return true;
+        }
+        if(key==GLFW.GLFW_KEY_J&&commandModifiers==GLFW.GLFW_MOD_CONTROL&&documentArea()){
+            toggleOutput();
+            return true;
+        }
+        if(key==GLFW.GLFW_KEY_F5&&commandModifiers==0&&nativeEditor133()&&frame!=null
+                &&sourceEditor().hasProject()&&!sourceEditor().readOnly()){
+            primaryAction(WorkbenchLayout.chrome(frame.toolbar(),true).run());
+            return true;
+        }
+        if(key==GLFW.GLFW_KEY_B&&commandModifiers==(GLFW.GLFW_MOD_CONTROL|GLFW.GLFW_MOD_SHIFT)
+                &&nativeEditor133()&&sourceEditor().canBuildGradle()){
+            buildScript();
+            return true;
+        }
         if(key==GLFW.GLFW_KEY_F1&&commandModifiers==0){
             toggleHelp();
             return true;
@@ -640,18 +791,19 @@ public final class EditorWorkbench implements Disposable {
         if(key==GLFW.GLFW_KEY_F6&&(commandModifiers==0||commandModifiers==GLFW.GLFW_MOD_SHIFT)){
             if(cyclePaneFocus(commandModifiers!=0))return true;
         }
+        if(keyboardControls(key,commandModifiers))return true;
         if(key==GLFW.GLFW_KEY_E&&commandModifiers==(GLFW.GLFW_MOD_CONTROL|GLFW.GLFW_MOD_SHIFT)&&!serverTool145()){
             return session.executeAction("genesis:scripts.reveal_file");
         }
-        if(nativeEditor133()&&commandModifiers==GLFW.GLFW_MOD_CONTROL&&key==GLFW.GLFW_KEY_P){
-            sourceEditor().searchFiles();return true;
+        if(commandModifiers==GLFW.GLFW_MOD_CONTROL&&key==GLFW.GLFW_KEY_P){
+            quickAccess();return true;
         }
         if(nativeEditor133()&&commandModifiers==(GLFW.GLFW_MOD_CONTROL|GLFW.GLFW_MOD_SHIFT)&&key==GLFW.GLFW_KEY_F){
             sourceEditor().searchProjectText();return true;
         }
         // Plain Find stays within the active help, logs or editor pane.
         // Scripts Help owns its input in both floating and docked layouts.
-        if((nativeEditor133())&&prefs.helpOpen&&!settings&&session.focusManager().owner()==handbook()){
+        if(prefs.helpOpen&&!settings&&session.focusManager().owner()==handbook()){
             if(key==256){if(!handbook().keyPressed(key,scan,mods))closeHelp();return true;}
             if(key!=295)return handbook().keyPressed(key,scan,mods);
         }

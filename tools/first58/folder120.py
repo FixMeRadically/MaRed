@@ -84,17 +84,21 @@ class FolderServices120:
    p=self.root/'renew85.request';action=None
    if p.exists():
     d=read(p,self.key)
-    if set(d)!={'schema','run','request','action'} or d['schema']!='85' or d['run']!=self.o.run or d['action'] not in {'RENEW','REPAIR','ABORT'}:raise ValueError('RENEWAL85_REQUEST')
+    if set(d)!={'schema','run','request','action'} or d['schema']!='85' or d['action'] not in {'RENEW','REPAIR','ABORT'}:raise ValueError('RENEWAL85_REQUEST')
     uuid.UUID(d['request'])
-    if d['request']!=self.request:action=d['action']
+    if d['run']==self.o.run and d['request']!=self.request:action=d['action']
    if self.f.pending or self.o.busy:self.state='WAITING_UPDATE';return
    if not (self.root/'publication75').exists():self.state='WAITING_BASELINE';return
+   if getattr(self.f,'baseline_error',''):
+    self.state='SUSPENDED';self.code=self.f.baseline_error
+    return
    tx=self.tx()
    if tx and tx['phase']=='AUTHORING':
     selected=self.guard()
     if action:self.request=d['request']
     if tx['run']!=self.o.run:
-     if action not in {'REPAIR','ABORT'}:raise ValueError('RENEWAL120_OWNER_REVIEW_REQUIRED')
+     if action not in {'REPAIR','ABORT'} and tx['inventory']!=self.o.expected:
+      raise ValueError('RENEWAL120_OWNER_REVIEW_REQUIRED')
      if selected['label'] not in {tx['source'],tx['label']}:raise ValueError('RENEWAL120_POINTER_CONFLICT')
      self.snapshot(selected);tx=dict(tx,run=self.o.run,generation=str(self.o.generation),inventory=self.o.expected);write(self.root/'renew120',self.key,tx)
     if action=='ABORT':

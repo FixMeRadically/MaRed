@@ -17,7 +17,9 @@ public final class PinnedTls159 {
  }
  public static void apply(HttpsURLConnection connection)throws IOException{
   URI uri;try{uri=connection.getURL().toURI();}catch(URISyntaxException e){throw new IOException(e);}String selected=null;int length=-1;for(var e:pins.entrySet()){URI base=URI.create(e.getKey());int a=base.getPort()<0?443:base.getPort(),b=uri.getPort()<0?443:uri.getPort();if("https".equals(uri.getScheme())&&base.getHost().equalsIgnoreCase(uri.getHost())&&a==b&&uri.getRawPath().startsWith(base.getRawPath())&&base.getRawPath().length()>length){selected=e.getValue();length=base.getRawPath().length();}}
-  if(selected==null)return;final String expected=selected;
+  if(selected!=null)apply(connection,selected);
+ }
+ static void apply(HttpsURLConnection connection,String expected)throws IOException{
   try{var system=defaults();var trust=new X509TrustManager(){public X509Certificate[] getAcceptedIssuers(){return system.getAcceptedIssuers();}public void checkClientTrusted(X509Certificate[] c,String a)throws CertificateException{throw new CertificateException("Unsupported client trust");}public void checkServerTrusted(X509Certificate[] c,String a)throws CertificateException{try{system.checkServerTrusted(c,a);}catch(CertificateException e){verify(c,expected);}}};var ctx=SSLContext.getInstance("TLS");ctx.init(null,new TrustManager[]{trust},new SecureRandom());connection.setSSLSocketFactory(ctx.getSocketFactory());}catch(GeneralSecurityException e){throw new IOException("HTTPS159_CONTEXT",e);}
  }
 }

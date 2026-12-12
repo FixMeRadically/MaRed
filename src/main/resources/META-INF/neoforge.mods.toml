@@ -1,5 +1,5 @@
 modLoader = "javafml"
-loaderVersion = "[4,)"
+loaderVersion = "${loader_version_range}"
 license = "${mod_license}"
 issueTrackerURL = "https://github.com/fixmer/mared/issues"
 
@@ -12,7 +12,6 @@ description = '''
 Mared — мощный скриптовый движок для Minecraft с гибридным синтаксисом,
 биндами на клавиши, событиями, persistent-скриптами и редактором в игре.
 '''
-logoFile = "mared_logo.png"
 
 [[dependencies.mared]]
 modId = "neoforge"
@@ -24,7 +23,7 @@ side = "BOTH"
 [[dependencies.mared]]
 modId = "minecraft"
 type = "required"
-versionRange = "[1.21.1,1.22)"
+versionRange = "${minecraft_version_range}"
 ordering = "NONE"
 side = "BOTH"
 

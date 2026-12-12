@@ -19,6 +19,9 @@ def registration(server,app,java,ticket,now=None):
  c=config(server,java);expected=[str(a).replace('\\','/') for a in c.get('java_argv',c['argv'])[1:] if a!='nogui'];actual=[a.replace('\\','/') for a in args if a not in {'nogui','--nogui'}]
  if actual!=expected:raise ValueError('SERVER106_SOURCE_ARGUMENTS')
  if inventory(server)!=d['inventory']:raise ValueError('SERVER106_SOURCE_MODS_CHANGED')
+ from .folder118 import recovery_pending
+ if (root/'change104').exists() or (root/'trial171').exists() or (root/'review104').exists() or recovery_pending(root,key):
+  raise ValueError('SERVER105_RECOVERY_PENDING')
  if safe(app).parent!=safe(root/'app') or len(app.name)!=64 or any(c not in '0123456789abcdef' for c in app.name):raise ValueError('SERVER106_APP_BINDING')
  return d,key,c
 

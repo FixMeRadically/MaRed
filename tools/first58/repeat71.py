@@ -58,30 +58,44 @@ class Cycle71(Worker):
   # The existing owner's authority never silently changes server, publisher or cache root.
   if safe(self.r['cache'])!=safe(self.previous.r['cache']):raise ValueError('REMOTE71_ORIGIN')
   self.info=self.verify_remote()
-  if any(self.info[k]!=self.previous.info[k] for k in ('game','distribution','endpoint')):raise ValueError('REMOTE71_ORIGIN')
-  if (self.info['release']==self.previous.info['release'] or self.info['archiveSha256']==self.previous.info['archiveSha256']) and not (self.previous.root/('control73-'+self.id)).exists():raise ValueError('REMOTE71_SAME_RELEASE')
+  control=self.control()
+  if self.info['distribution']!=self.previous.info['distribution']:raise ValueError('REMOTE71_ORIGIN')
+  if any(self.info[k]!=self.previous.info[k] for k in ('game','endpoint')):
+   if not control or sha(safe(self.r['candidate'])/'public.der',256)!=sha(safe(self.previous.r['candidate'])/'public.der',256):
+    raise ValueError('REMOTE71_ORIGIN')
+  if self.info['release']==self.previous.info['release'] or self.info['archiveSha256']==self.previous.info['archiveSha256']:
+   if not control:raise ValueError('REMOTE71_SAME_RELEASE')
+  if control:
+   from .control73 import decode
+   from .session61 import OFFLINE_MODES
+   mode=decode(control).get('authMode')
+   if mode!=self.r['authMode'] and not {mode,self.r['authMode']}<=OFFLINE_MODES:raise ValueError('REMOTE71_ORIGIN')
+   self.r['authMode']=mode
   self.apply_lease76=getattr(self.previous,'apply_lease76',None)
   if self.apply_lease76 is None:
    from .bootstrap76 import ApplyLease76
-   self.apply_lease76=ApplyLease76(self.r['cache'],self.account,self.info['game'],self.info['endpoint']);self.previous.apply_lease76=self.apply_lease76
+   self.apply_lease76=ApplyLease76(self.r['cache'],self.account,self.info['game'],self.info['endpoint'],self.info['distribution']);self.previous.apply_lease76=self.apply_lease76
   self.baseline=files(self.source/'mods');self.root.mkdir(parents=True);(self.root/'generations').mkdir();atomic(self.root/'channel.key',self.key,new=True)
   self.archive=self.root/'candidate.zip';shutil.copyfile(safe(self.r['candidate'])/'client.zip',self.archive)
   if sha(self.archive,300*1024*1024)!=self.info['archiveSha256']:raise ValueError('REMOTE70_PACKAGE_CHANGED')
   self.approved=policy(self.source/'mods',self.archive,self.info,bool(self.spec.get('devSnapshot')));self.check_storage87();self.reserve_report87();self.stage_mods()
   from .auth89 import check
-  control=self.previous.root/('control73-'+self.id)
-  if control.exists():
-   packet=signed_control=read(control,self.previous.key)
-   if set(packet)!={'run','account','inventory','request','payload'} or any(packet[k]!=self.previous.config[k] for k in ('run','account','inventory')) or packet['request']!=self.id:raise ValueError('CONTROL73_LOCAL_BINDING')
+  if control:
    from .control73 import prepare
-   import base64
-   prepare(self,base64.b64decode(packet['payload'],validate=True),before_ready=check)
+   prepare(self,control,before_ready=check)
   else:
    check(self)
-   if (safe(self.r['candidate'])/'bootstrap76.cfg').exists():
-    from .bootstrap76 import attach
-    self.gate73=attach(self,None)
+   from .bootstrap76 import attach
+   self.gate73=attach(self,None)
   self.state('READY')
+
+ def control(self):
+  import base64
+  path=self.previous.root/('control73-'+self.id)
+  if not path.is_file():return None
+  packet=read(path,self.previous.key)
+  if set(packet)!={'run','account','inventory','request','payload'} or any(packet[k]!=self.previous.config[k] for k in ('run','account','inventory')) or packet['request']!=self.id:raise ValueError('CONTROL73_LOCAL_BINDING')
+  return base64.b64decode(packet['payload'],validate=True)
 
  def state(self,phase):
   if phase in TERMINAL:self.release_report87();self.discard_staged_mods()

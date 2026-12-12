@@ -1,25 +1,252 @@
 package com.fixmer.mared.technology.workspace.live122;
+
 import com.fixmer.mared.gui2.framework.screen.MaredScreen;
-import net.minecraft.client.gui.GuiGraphics;import net.minecraft.client.gui.components.*;import net.minecraft.network.chat.Component;
-import java.util.*;
-/** Project-wide filtered history with the selected revision's unified diff beside its file row. */
+import com.fixmer.mared.technology.editor.GenesisEditorVisuals;
+import com.fixmer.mared.technology.workspace.WorkspacePickerScreen112;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.screens.ConfirmScreen;
+import net.minecraft.network.chat.Component;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import static com.fixmer.mared.technology.workspace.live122.WorkspaceScreen122.tr;
+
 final class WorkspaceHistory131 extends MaredScreen {
-    private final WorkspaceScreen122 previous;private final WorkspaceDiffPanel131 diff=new WorkspaceDiffPanel131();private Map<String,String> context;
-    private EditBox query;private Button restore;private String[] selected;private String selectedBase="0";private int generation;private boolean canRestore;private String saved="",author="",action="",before=Long.toString(Long.MAX_VALUE),next="0",notice="";private int page;private boolean loaded;private List<String[]> rows=List.of();private final ArrayDeque<String> history=new ArrayDeque<>();
-    WorkspaceHistory131(WorkspaceScreen122 previous,Map<String,String> context){super(WorkspaceScreen122.tr("section_history"));this.previous=previous;this.context=context;}
-    private Button button(Component text,int x,int y,int w,Runnable fn){return addRenderableWidget(WorkspaceButton131.builder(text,b->fn.run()).bounds(x,y,w,20).build());}
-    @Override protected void init(){previous.attachClient();if(query!=null)saved=query.getValue();int x=12,w=width-24,side=Math.max(200,Math.min(330,w/3));query=addRenderableWidget(new EditBox(font,x,38,w-110,20,WorkspaceScreen122.tr("file_filter131")));query.setValue(saved);query.setHint(WorkspaceScreen122.tr("file_filter131"));button(WorkspaceScreen122.tr("refresh"),x+w-104,38,104,()->{before=Long.toString(Long.MAX_VALUE);history.clear();load();});
-        var authors=new ArrayList<String>();authors.add("");for(String row:context.getOrDefault("memberNames131","").lines().toList()){String[] p=row.split("\\|",2);if(p.length==2)authors.add(p[0]);}for(String[] row:rows)if(!authors.contains(row[1]))authors.add(row[1]);String authorLabel=author.isEmpty()?WorkspaceScreen122.tr("all_authors131").getString():name(author);button(Component.literal(authorLabel),x,64,side,()->{var choices=new ArrayList<com.fixmer.mared.technology.workspace.WorkspacePickerScreen112.Item>();for(String id:authors)choices.add(new com.fixmer.mared.technology.workspace.WorkspacePickerScreen112.Item(id.isEmpty()?WorkspaceScreen122.tr("all_authors131").getString():name(id),()->{author=id;before=Long.toString(Long.MAX_VALUE);history.clear();load();}));minecraft.setScreen(new com.fixmer.mared.technology.workspace.WorkspacePickerScreen112(this,WorkspaceScreen122.tr("all_authors131"),choices,previous::tickClient));});
-        button(WorkspaceScreen122.tr(action.isEmpty()?"all_actions131":"action."+action),x+side+8,64,Math.max(80,(w-side-12)/2),()->{String[] actions={"","EDIT","CREATE_TEXT","DELETE","RENAME","RESTORE","IMPORT_TEXT126","MODEL147"};action=actions[(Arrays.asList(actions).indexOf(action)+1)%actions.length];before=Long.toString(Long.MAX_VALUE);history.clear();load();});button(WorkspaceScreen122.tr(diff.changesOnly?"changed_only131":"all_lines131"),x+side+12+(w-side-12)/2,64,Math.max(80,(w-side-12)/2),()->{diff.changesOnly=!diff.changesOnly;diff.scroll=0;rebuildWidgets();});
-        int visible=Math.max(1,(height-145)/35);page=Math.min(page,Math.max(0,(rows.size()-1)/visible));for(int n=0;n<visible&&page*visible+n<rows.size();n++){String[] row=rows.get(page*visible+n);button(Component.literal("r"+row[0]+" · "+row[3]),x,94+n*35,side,()->select(row));}
-        button(Component.literal("<"),x,height-50,40,()->{if(page>0){page--;rebuildWidgets();}else if(!history.isEmpty()){before=history.pop();load();}}).active=page>0||!history.isEmpty();button(Component.literal(">"),x+side-40,height-50,40,()->{if((page+1)*visible<rows.size()){page++;rebuildWidgets();}else if(!next.equals("0")){history.push(before);before=next;load();}}).active=(page+1)*visible<rows.size()||!next.equals("0");restore=button(WorkspaceScreen122.tr("restore"),x+side+8,height-50,Math.max(80,w-side-8),this::restore131);restore.active=selected!=null&&canRestore;button(WorkspaceScreen122.tr("back"),x,height-26,w,this::onClose);if(!loaded){loaded=true;load();}
+    private static final String LATEST = Long.toString(Long.MAX_VALUE);
+    private static final List<String> ACTIONS = List.of("","EDIT","CREATE_TEXT","DELETE","RENAME",
+            "RESTORE","IMPORT_TEXT126","MODEL147","COMPACT");
+    private record Entry(String revision, String author, String action, String path) {}
+    private record Restore(String path, String from, String base) {}
+
+    private final WorkspaceScreen122 previous;
+    private final WorkspaceDiffPanel131 diff = new WorkspaceDiffPanel131();
+    private final ArrayDeque<String> cursors = new ArrayDeque<>();
+    private final Map<String,String> names = new HashMap<>();
+    private List<Entry> rows = List.of();
+    private Entry selected;
+    private Restore restore;
+    private Button restoreButton;
+    private EditBox filter;
+    private String query="",author="",action="",before=LATEST,next="0",notice="";
+    private int generation,page,rowCount,x,panelWidth,listWidth,diffX,diffY,diffWidth,diffHeight;
+    private boolean needLoad=true,loading;
+
+    WorkspaceHistory131(WorkspaceScreen122 previous,Map<String,String> context) {
+        super(tr("section_history"));
+        this.previous=previous;
+        names(context);
     }
-    private String name(String id){for(String row:(context.getOrDefault("historyNames131","")+"\n"+context.getOrDefault("memberNames131","")).lines().toList()){String[] p=row.split("\\|",2);if(p.length==2&&p[0].equals(id))return p[1];}return id.substring(0,Math.min(8,id.length()));}
-    private void load(){if(query!=null)saved=query.getValue();if(!previous.available())return;int current=++generation;selected=null;canRestore=false;diff.set(Map.of());if(restore!=null)restore.active=false;previous.send("HLOG131",Map.of("query",saved,"author",author,"action",action,"before",before),d->{if(current!=generation)return;notice=d.getOrDefault("result","");if(!"OK".equals(notice))return;context=d;rows=d.getOrDefault("log131","").lines().map(s->s.split("\\|",4)).filter(p->p.length==4).toList();next=d.getOrDefault("before131","0");page=0;rebuildWidgets();if(!rows.isEmpty())select(rows.get(0));});}
-    private void select(String[] row){selected=row;previous.send("HISTORY_DIFF",Map.of("path",row[3],"history",row[0]),d->{if(selected!=row)return;if("OK".equals(d.get("result"))){diff.set(d);selectedBase=d.get("revision");canRestore=Boolean.parseBoolean(d.getOrDefault("canRestore131","false"));if(restore!=null)restore.active=canRestore;}});}
-    private void restore131(){if(selected==null||!canRestore)return;String path=selected[3],revision=selected[0],base=selectedBase;minecraft.setScreen(new net.minecraft.client.gui.screens.ConfirmScreen(yes->{minecraft.setScreen(this);if(yes)previous.send("RESTORE",Map.of("path",path,"history",revision,"rev",base),d->{notice=d.getOrDefault("result","");if(notice.equals("OK"))load();});},WorkspaceScreen122.tr("restore"),Component.literal(path+" · r"+revision+" — ").append(WorkspaceScreen122.tr("confirm"))));}
-    @Override public boolean keyPressed(int key,int scan,int mods){if((key==257||key==335)&&query!=null&&query.isFocused()){before=Long.toString(Long.MAX_VALUE);history.clear();load();return true;}return super.keyPressed(key,scan,mods);}
-    @Override public boolean mouseScrolled(double x,double y,double dx,double dy){if(x>12+Math.max(200,Math.min(330,(width-24)/3))){if(hasShiftDown())diff.horizontal=Math.max(0,diff.horizontal+(int)(-dy*8));else diff.scroll=Math.max(0,diff.scroll+(int)(-dy*3));return true;}return super.mouseScrolled(x,y,dx,dy);}
-    @Override public void tick(){previous.tickClient();if(!previous.panelAllowed131("HISTORY")){minecraft.setScreen(previous);return;}}@Override public void onClose(){minecraft.setScreen(previous);}@Override public boolean isPauseScreen(){return false;}
-    @Override public void render(GuiGraphics g,int mx,int my,float dt){g.fill(0,0,width,height,com.fixmer.mared.technology.editor.GenesisEditorVisuals.bg());g.drawCenteredString(font,title,width/2,12,com.fixmer.mared.technology.editor.GenesisEditorVisuals.text());int side=Math.max(200,Math.min(330,(width-24)/3)),visible=Math.max(1,(height-145)/35);diff.render(g,font,20+side,92,Math.max(1,width-side-32),Math.max(30,height-150));for(int n=0;n<visible&&page*visible+n<rows.size();n++){String[] row=rows.get(page*visible+n);g.drawString(font,font.plainSubstrByWidth(name(row[1])+" · "+WorkspaceScreen122.tr("action."+row[2]).getString(),side),16,117+n*35,com.fixmer.mared.technology.editor.GenesisEditorVisuals.dim(),false);}if(!notice.isEmpty()&&!notice.equals("OK"))g.drawCenteredString(font,WorkspaceScreen122.tr("status."+notice),width/2,25,com.fixmer.mared.technology.editor.GenesisEditorVisuals.warn());super.render(g,mx,my,dt);}
+
+    private Button button(Component label,int x,int y,int width,Runnable action) {
+        return addRenderableWidget(WorkspaceButton131.builder(label,b -> action.run())
+                .bounds(x,y,Math.max(1,width),20).build());
+    }
+
+    @Override protected void init() {
+        previous.attachClient();
+        if (filter!=null) query=filter.getValue();
+        filter=null;
+        rowCount=0;
+        x=12;
+        panelWidth=Math.max(1,width-24);
+        if (width<170 || height<195) {
+            button(tr("back"),x,Math.max(0,height-27),panelWidth,this::onClose);
+            return;
+        }
+        int searchWidth=Math.min(110,panelWidth/3);
+        filter=addRenderableWidget(new EditBox(font,x,37,panelWidth-searchWidth-5,20,tr("file_filter131")));
+        filter.setMaxLength(120);
+        filter.setValue(query);
+        filter.setHint(tr("file_filter131"));
+        button(tr("refresh"),x+panelWidth-searchWidth,37,searchWidth,this::reset);
+        int half=(panelWidth-5)/2;
+        button(author.isEmpty()?tr("all_authors131"):Component.literal(name(author)),x,63,half,this::authors);
+        button(tr(action.isEmpty()?"all_actions131":"action."+action),x+half+5,63,panelWidth-half-5,this::actions);
+        boolean split=width>=540;
+        listWidth=split?Math.min(360,panelWidth*2/5):panelWidth;
+        int body=height-150;
+        rowCount=Math.max(1,(split?body:body/2)/25);
+        diffX=split?x+listWidth+7:x;
+        diffY=split?90:90+rowCount*25+3;
+        diffWidth=split?panelWidth-listWidth-7:panelWidth;
+        diffHeight=Math.max(1,height-56-diffY);
+        page=Math.clamp(page,0,Math.max(0,(rows.size()-1)/rowCount));
+        for (int n=0;n<rowCount && page*rowCount+n<rows.size();n++) {
+            var entry=rows.get(page*rowCount+n);
+            String label=(selected==entry ? "● " : "")+entry.path()+" · "+name(entry.author());
+            button(Component.literal(label),x,90+n*25,listWidth,() -> select(entry));
+        }
+        button(Component.literal("‹"),x,height-51,40,this::previousPage).active=!loading&&(page>0||!cursors.isEmpty());
+        button(Component.literal("›"),x+panelWidth-40,height-51,40,this::nextPage)
+                .active=!loading&&((page+1)*rowCount<rows.size()||!next.equals("0"));
+        button(tr(diff.changesOnly?"changed_only131":"all_lines131"),x+45,height-51,panelWidth-90,() -> {
+            diff.changesOnly=!diff.changesOnly;
+            diff.scroll=0;
+            rebuildWidgets();
+        });
+        button(tr("back"),x,height-26,half,this::onClose);
+        restoreButton=button(tr("restore"),x+half+5,height-26,panelWidth-half-5,this::restore);
+        restoreButton.active=restore!=null && !loading;
+    }
+
+    private void names(Map<String,String> context) {
+        for (String field:List.of("memberNames131","historyNames131")) {
+            context.getOrDefault(field,"").lines().map(row -> row.split("\\|",2))
+                    .filter(row -> row.length==2).forEach(row -> names.put(row[0],row[1]));
+        }
+    }
+
+    private String name(String id) {
+        return names.getOrDefault(id,id.substring(0,Math.min(8,id.length())));
+    }
+
+    private void authors() {
+        var items=new ArrayList<WorkspacePickerScreen112.Item>();
+        items.add(new WorkspacePickerScreen112.Item(tr("all_authors131").getString(),() -> {author=""; reset();}));
+        names.keySet().stream().sorted(java.util.Comparator.comparing(this::name)).forEach(id ->
+                items.add(new WorkspacePickerScreen112.Item(name(id),() -> {author=id; reset();})));
+        minecraft.setScreen(new WorkspacePickerScreen112(this,tr("all_authors131"),items,previous::tickClient));
+    }
+
+    private void actions() {
+        var items=ACTIONS.stream().map(value -> new WorkspacePickerScreen112.Item(
+                tr(value.isEmpty()?"all_actions131":"action."+value).getString(),() -> {action=value; reset();})).toList();
+        minecraft.setScreen(new WorkspacePickerScreen112(this,tr("all_actions131"),items,previous::tickClient));
+    }
+
+    private void reset() {
+        cursors.clear();
+        before=LATEST;
+        page=0;
+        requestPage();
+    }
+
+    private void requestPage() {
+        if (filter!=null) query=filter.getValue();
+        needLoad=true;
+        generation++;
+        selected=null;
+        restore=null;
+        diff.set(Map.of());
+        if (restoreButton!=null) restoreButton.active=false;
+    }
+
+    private void load() {
+        needLoad=false;
+        loading=true;
+        int request=++generation;
+        previous.send("HLOG131",Map.of("query",query,"author",author,"action",action,"before",before),data -> {
+            loading=false;
+            if (request!=generation || minecraft.screen!=this) return;
+            notice=data.getOrDefault("result","INVALID");
+            if (!"OK".equals(notice)) {
+                rows=List.of();
+                next="0";
+            } else {
+                names(data);
+                rows=data.getOrDefault("log131","").lines().map(row -> row.split("\\|",4))
+                        .filter(row -> row.length==4).map(row -> new Entry(row[0],row[1],row[2],row[3])).toList();
+                next=data.getOrDefault("before131","0");
+                notice=rows.isEmpty()?"HISTORY_EMPTY":"";
+            }
+            page=0;
+            rebuildWidgets();
+            if (!rows.isEmpty()) select(rows.getFirst());
+        });
+    }
+
+    private void previousPage() {
+        if (page>0) {page--; rebuildWidgets();}
+        else if (!cursors.isEmpty()) {before=cursors.pop(); requestPage();}
+    }
+
+    private void nextPage() {
+        if ((page+1)*rowCount<rows.size()) {page++; rebuildWidgets();}
+        else if (!next.equals("0")) {
+            cursors.push(before);
+            before=next;
+            requestPage();
+        }
+    }
+
+    private void select(Entry entry) {
+        if (!previous.available()) return;
+        selected=entry;
+        restore=null;
+        diff.set(Map.of());
+        int request=++generation;
+        if (restoreButton!=null) restoreButton.active=false;
+        previous.send("HISTORY_DIFF",Map.of("path",entry.path(),"history",entry.revision()),data -> {
+            if (request!=generation || minecraft.screen!=this) return;
+            notice=data.getOrDefault("result","INVALID");
+            if ("OK".equals(notice)) {
+                diff.set(data);
+                if (Boolean.parseBoolean(data.getOrDefault("canRestore131","false")))
+                    restore=new Restore(entry.path(),data.getOrDefault("restoreVersion131",entry.revision()),data.get("revision"));
+                notice="";
+            }
+            rebuildWidgets();
+        });
+    }
+
+    private void restore() {
+        var change=restore;
+        if (change==null || !previous.available()) return;
+        if (!previous.readyForStructuralEdit()) {
+            notice="SYNCING130";
+            return;
+        }
+        minecraft.setScreen(new ConfirmScreen(yes -> {
+            minecraft.setScreen(this);
+            if (!yes || !previous.readyForStructuralEdit()) return;
+            previous.send("RESTORE",Map.of("path",change.path(),"history",change.from(),"rev",change.base()),data -> {
+                notice=data.getOrDefault("result","INVALID");
+                if ("OK".equals(notice)) reset();
+            });
+        },tr("restore"),tr("restore_confirm",change.path(),change.from())));
+    }
+
+    @Override public void tick() {
+        previous.tickClient();
+        if (!previous.panelAllowed131("HISTORY")) {
+            onClose();
+        } else if (rowCount>0 && needLoad && !loading && previous.available()) {
+            load();
+        }
+    }
+
+    @Override public boolean keyPressed(int key,int scan,int mods) {
+        if ((key==257 || key==335) && filter!=null && filter.isFocused()) {
+            reset();
+            return true;
+        }
+        return super.keyPressed(key,scan,mods);
+    }
+
+    @Override public boolean mouseScrolled(double x,double y,double dx,double dy) {
+        if (rowCount>0 && x>=diffX && x<diffX+diffWidth && y>=diffY && y<diffY+diffHeight) {
+            if (hasShiftDown()) diff.horizontal=Math.max(0,diff.horizontal+(int)(-dy*8));
+            else diff.scroll=Math.max(0,diff.scroll+(int)(-dy*3));
+            return true;
+        }
+        return super.mouseScrolled(x,y,dx,dy);
+    }
+
+    @Override public void onClose() { generation++; minecraft.setScreen(previous); }
+    @Override public boolean isPauseScreen() { return false; }
+
+    @Override public void render(GuiGraphics graphics,int mouseX,int mouseY,float delta) {
+        header151(graphics,title,x);
+        if (rowCount>0 && diffHeight>=30) diff.render(graphics,font,diffX,diffY,diffWidth,diffHeight);
+        if (rowCount>0 && (!notice.isEmpty() || loading)) graphics.drawString(font,
+                font.plainSubstrByWidth(WorkspaceScreen122.status(loading?"WAITING":notice).getString(),panelWidth),
+                x,26,GenesisEditorVisuals.dim(),false);
+        super.render(graphics,mouseX,mouseY,delta);
+    }
 }

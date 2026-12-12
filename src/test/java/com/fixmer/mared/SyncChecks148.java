@@ -18,6 +18,18 @@ public final class SyncChecks148 {
  static void reject(Action action)throws Exception{try{action.run();throw new AssertionError("Expected rejection");}catch(IOException|IllegalArgumentException|SecurityException expected){count++;}}
  static Map<String,String> call(WorkspaceHub122 hub,UUID actor,String op,String room,Map<String,String> fields)throws Exception{var q=new TreeMap<>(fields);q.put("request",UUID.randomUUID().toString());q.put("op",op);q.put("project",room);return hub.execute(actor,true,"Player",q);}
  public static void main(String[] args)throws Exception{
+  var codecFixture=Map.of("z","😀","a","a\u0000б");
+  byte[] packet=WorkspaceCodec122.encode(codecFixture,128);
+  check(WorkspaceCodec122.decode(packet,128).equals(codecFixture),"canonical UTF-8 round-trip");
+  byte[] badKey=packet.clone();badKey[6]=(byte)0xff;
+  reject(()->WorkspaceCodec122.decode(badKey,128));
+  var reversed=new ByteArrayOutputStream();
+  try(var out=new DataOutputStream(reversed)){
+   out.writeInt(2);out.writeUTF("z");out.writeInt(0);out.writeUTF("a");out.writeInt(0);
+  }
+  reject(()->WorkspaceCodec122.decode(reversed.toByteArray(),128));
+  reject(()->WorkspaceCodec122.decode(Arrays.copyOf(packet,packet.length+1),128));
+  reject(()->WorkspaceCodec122.encode(codecFixture,packet.length-1));
   var document=new CollaborativeDocument121();var first=document.replace(OWNER,0,0,"a😀б\n");document.apply(first);
   String text=document.text();var visible=document.visibleIds();var snapshot=document.snapshot();
   check(text.equals("a😀б\n"),"Unicode cache");check(document.text()==text,"text reused");check(document.visibleIds()==visible,"immutable ID index reused");check(document.snapshot()==snapshot,"snapshot reused");

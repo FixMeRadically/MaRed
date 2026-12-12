@@ -12,7 +12,17 @@ public final class RemoteSession70 {
     public static RemoteSession70 open(Map<String,String> env)throws IOException{
         String raw=env.get("GENESIS_REMOTE70_ROOT");if(raw==null)return null;Path root=FirstLaunchFiles.safe(Path.of(raw)),profile=FirstLaunchFiles.safe(Path.of(""));
         if(!profile.equals(root.resolve("generations/client-1")))throw new IOException("REMOTE70_PROFILE");byte[] key=FirstLaunchFiles.read(root.resolve("channel.key"),32);var config=LocalApply67.verify(key,FirstLaunchFiles.read(root.resolve("session70"),131072));
-        var fields89=new HashSet<>(config.keySet());fields89.remove("authMode");fields89.remove("return119");fields89.remove("return120");if(config.containsKey("return120")&&(!"MENU_ONLY".equals(config.get("return119"))||!config.get("return120").matches("[a-f0-9]{64}")))throw new IOException("RETURN120_CONTEXT");if(config.containsKey("return119")&&!"MENU_ONLY".equals(config.get("return119")))throw new IOException("RETURN119_MODE");if(config.containsKey("authMode")&&!Set.of("ONLINE","LOCAL_OFFLINE").contains(config.get("authMode")))throw new IOException("AUTH89_SESSION");
+        var fields89=new HashSet<>(config.keySet());fields89.remove("authMode");fields89.remove("return119");fields89.remove("return120");if(config.containsKey("return120")&&(!"MENU_ONLY".equals(config.get("return119"))||!config.get("return120").matches("[a-f0-9]{64}")))throw new IOException("RETURN120_CONTEXT");if(config.containsKey("return119")&&!"MENU_ONLY".equals(config.get("return119")))throw new IOException("RETURN119_MODE");if(config.containsKey("authMode")&&!DeviceRollout.validMode(config.get("authMode")))throw new IOException("AUTH89_SESSION");
+        Path control=root.resolve(config.containsKey("return119")?"return120.cfg":"control73.cfg");
+        if(DeviceRollout.MODE.equals(config.get("authMode"))&&(Files.exists(control,LinkOption.NOFOLLOW_LINKS)||config.containsKey("device")||config.containsKey("signer"))){
+            for(String field:List.of("device","signer")){
+                if(!fields89.remove(field)||!config.get(field).matches("[a-f0-9]{64}"))throw new IOException("CONTROL73_DEVICE_REQUIRED");
+            }
+            var verified=ControlHttp73.readConfig(control);
+            for(String field:List.of("authMode","account","game","device","signer")){
+                if(!config.get(field).equals(verified.get(field)))throw new IOException("CONTROL73_DEVICE_REQUIRED");
+            }
+        }
         if(!fields89.equals(Set.of("run","account","game","inventory","minecraft","neoforge","devHash"))||!config.get("run").equals(env.get("GENESIS_REMOTE70_RUN"))||!config.get("inventory").matches("[a-f0-9]{64}")||!config.get("devHash").equals("none")&&!config.get("devHash").matches("[a-f0-9]{64}"))throw new IOException("REMOTE70_SESSION");
         UUID.fromString(config.get("run"));UUID.fromString(config.get("account"));if(!config.get("game").equals(RemoteOffer69.gameAddress(config.get("game"))))throw new IOException("REMOTE70_ADDRESS");
         if(!LocalApply67.verify(key,FirstLaunchFiles.read(profile.resolve("remote70.marker"),131072)).equals(config))throw new IOException("REMOTE70_SEAL");return new RemoteSession70(root,profile,key,config);
@@ -24,6 +34,23 @@ public final class RemoteSession70 {
     public boolean returnJoinAllowed120(){return returnActive120&&System.currentTimeMillis()<permitUntil120;}
     public void cancelReturn120(){returnActive120=false;permitUntil120=0;}
     public String address(){return config.get("game");}public UUID account(){return UUID.fromString(config.get("account"));}
+    public String rolloutDevice(){return config.getOrDefault("device","");}
+    public String rolloutSigner(){return config.getOrDefault("signer","");}
+    public String joinAddress(Path cache) {
+        Path path = root.resolve(returning119() ? "return120.cfg" : "control73.cfg");
+        try {
+            if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) return address();
+            var control = ControlHttp73.readConfig(path);
+            if (address().equals(control.get("game")) && config.get("account").equals(control.get("account"))
+                    && config.getOrDefault("authMode", control.get("authMode")).equals(control.get("authMode"))
+                    && rolloutDevice().equals(control.getOrDefault("device",""))
+                    && (rolloutDevice().isEmpty()||rolloutSigner().equals(control.get("signer"))))
+                return RemoteJoinRoute.forRestart(cache, control);
+        } catch (IOException | IllegalArgumentException unavailable) {
+            // An optional client route may be absent or unreadable in a legacy install.
+        }
+        return address();
+    }
     public void verifyRuntime(Collection<Path> loaded,String minecraft,String neoforge)throws IOException{
         if(!minecraft.equals(config.get("minecraft"))||!neoforge.equals(config.get("neoforge"))||!FirstLaunchFiles.inventory(profile).equals(config.get("inventory")))throw new IOException("REMOTE70_RUNTIME");
         if(!config.get("devHash").equals("none"))FirstLaunchDev62.verify(profile,loaded,config.get("devHash"));
