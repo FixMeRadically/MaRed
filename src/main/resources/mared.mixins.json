@@ -15,7 +15,13 @@
     "EmbeddedScissor155"
   ],
   "mixins": [
-    "GenesisMobGoals"
+    "GenesisMobGoals",
+    "SplitSeedTerrainMixin",
+    "SplitSeedRegionBiomeMixin",
+    "SplitSeedSpawnBiomeMixin",
+    "SplitSeedLevelBiomeMixin",
+    "SplitSeedUncachedBiomeMixin",
+    "WorldScanChunkMapAccess"
   ],
   "server": [
     "DedicatedBootstrapMixin106"

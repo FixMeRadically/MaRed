@@ -396,20 +396,23 @@ public final class ScriptProjectEditor extends MaredComponent implements Disposa
         });
     }
     public void openBlockbench146(boolean create){
+        openBlockbench(create, com.fixmer.mared.technology.blockbench.BlockbenchMode.EDIT);
+    }
+    public void openBlockbench(boolean create, com.fixmer.mared.technology.blockbench.BlockbenchMode mode){
         if(sharedActive132()&&!"true".equals(shared132.context132().get("models147"))){overlays.push(new ScriptInfoOverlay("Blockbench",MaredLang.get("mared.tools147.update_server"),accent()));return;}
         if((!sharedActive132()&&!canManageFiles())||builds.busy()||buildPreparing||applies.busy()||importing||delivering){
             overlays.push(new ScriptInfoOverlay("Blockbench",MaredLang.get("mared.blockbench146.unavailable"),accent()));return;
         }
-        if(create){launchBlockbench146("");return;}
+        if(create){launchBlockbench146("", mode);return;}
         String selected=filesPane.selectedEntry;
         if(!com.fixmer.genesis.technology.creation.BlockbenchDocument146.validPath(selected)&&active!=null&&active.project.equals(project.id()))selected=active.file;
-        if(com.fixmer.genesis.technology.creation.BlockbenchDocument146.validPath(selected)){launchBlockbench146(selected);return;}
+        if(com.fixmer.genesis.technology.creation.BlockbenchDocument146.validPath(selected)){launchBlockbench146(selected, mode);return;}
         var entries=new ArrayList<ContextMenuEntry>();
-        for(String path:files)if(com.fixmer.genesis.technology.creation.BlockbenchDocument146.validPath(path))entries.add(ContextMenuEntry.of(path,()->launchBlockbench146(path)));
+        for(String path:files)if(com.fixmer.genesis.technology.creation.BlockbenchDocument146.validPath(path))entries.add(ContextMenuEntry.of(path,()->launchBlockbench146(path, mode)));
         if(entries.isEmpty())entries.add(ContextMenuEntry.disabled(MaredLang.get("mared.blockbench146.no_models")));
         overlays.push(new ContextMenuOverlay(bounds.x()+8,bounds.y()+38,entries).category(accent()));
     }
-    private void launchBlockbench146(String path){
+    private void launchBlockbench146(String path, com.fixmer.mared.technology.blockbench.BlockbenchMode mode){
         if(sharedActive132()&&!"true".equals(shared132.context132().get("models147"))){overlays.push(new ScriptInfoOverlay("Blockbench",MaredLang.get("mared.tools147.update_server"),accent()));return;}
         if((!sharedActive132()&&!canManageFiles())||builds.busy()||buildPreparing||applies.busy())return;
         var key=new Key(project.id(),path);var doc=documents.get(key);
@@ -419,9 +422,16 @@ public final class ScriptProjectEditor extends MaredComponent implements Disposa
         var mc=net.minecraft.client.Minecraft.getInstance();
         if(!(mc.screen instanceof com.fixmer.mared.gui2.shell.MaredShellScreen shell))return;
         String id=project.id();
+        if (com.fixmer.mared.technology.blockbench.DesktopBlockbenchScreen148.resumeAsset(
+            shell, sharedActive132() ? shared132 : null, id, path, mode)) return;
+        com.fixmer.mared.technology.blockbench.DesktopBlockbenchScreen148.closeDetached(shell);
         shell.suspendForSettings();
-        if(sharedActive132()){mc.setScreen(new com.fixmer.mared.technology.blockbench.DesktopBlockbenchScreen148(shell,shared132,path,this::refresh));return;}
-        mc.setScreen(new com.fixmer.mared.technology.blockbench.DesktopBlockbenchScreen148(shell,storage,id,path,(file,text)->{
+        if(sharedActive132()){mc.setScreen(new com.fixmer.mared.technology.blockbench.DesktopBlockbenchScreen148(shell,shared132,path,mode,this::refresh));return;}
+        mc.setScreen(new com.fixmer.mared.technology.blockbench.DesktopBlockbenchScreen148(shell,storage,id,path,mode,
+            List.copyOf(files), file -> {
+                var existing = documents.get(new Key(id, file));
+                return existing == null || existing.currentText().equals(existing.lastSavedText);
+            },(file,text)->{
             Key savedKey=new Key(id,file);var opened=documents.get(savedKey);
             if(opened!=null){opened.setInitialText(text);configureSyntax(savedKey,opened);checkpointed.put(savedKey,text);syncPanes();}
             invalidateBuild(id);message=MaredLang.get("mared.blockbench146.saved")+": "+file;appendLog(message);
@@ -1341,7 +1351,7 @@ public final class ScriptProjectEditor extends MaredComponent implements Disposa
     public void revealActiveFile(){if(canRevealFile())filesPane.reveal(active);}
     public void collapseFolders(){if(canBrowseFiles())filesPane.setExpanded(false);}
     public void expandFolders(){if(canBrowseFiles())filesPane.setExpanded(true);}
-    private void open(String path){if(com.fixmer.genesis.technology.creation.BlockbenchDocument146.validPath(path)){launchBlockbench146(path);return;}open(path,()->{});}
+    private void open(String path){if(com.fixmer.genesis.technology.creation.BlockbenchDocument146.validPath(path)){launchBlockbench146(path, com.fixmer.mared.technology.blockbench.BlockbenchMode.EDIT);return;}open(path,()->{});}
     private Runnable fileOpened147=()->{};
     public void fileOpened147(Runnable callback){fileOpened147=Objects.requireNonNull(callback);}
     private void open(String path,Runnable afterOpen){
@@ -1904,6 +1914,20 @@ public final class ScriptProjectEditor extends MaredComponent implements Disposa
                 actions.add(item("diagnostics", hasBuildReport(), () -> diagnosticsMenu(x, y)));
             }
             default -> {
+                var mode = switch (section) {
+                    case "models" -> com.fixmer.mared.technology.blockbench.BlockbenchMode.EDIT;
+                    case "resources" -> com.fixmer.mared.technology.blockbench.BlockbenchMode.PAINT;
+                    case "animations" -> com.fixmer.mared.technology.blockbench.BlockbenchMode.ANIMATE;
+                    default -> null;
+                };
+                if (mode != null) {
+                    actions.add(new ContextMenuEntry(MaredLang.get("mared.blockbench.mode." + mode.id()),
+                        () -> openBlockbench(false, mode), canBrowseFiles(), false));
+                    if (mode == com.fixmer.mared.technology.blockbench.BlockbenchMode.EDIT) {
+                        actions.add(new ContextMenuEntry(MaredLang.get("mared.blockbench146.create"),
+                            () -> openBlockbench(true, mode), canManageFiles(), false));
+                    }
+                }
                 for (var kind : ModSectionTemplates.forSection(section)) {
                     boolean enabled = importedGradle && canManageFiles() && !sharedActive132();
                     actions.add(new ContextMenuEntry(MaredLang.get(kind.key()), () -> createModTemplate(kind), enabled, false));

@@ -10,7 +10,10 @@ import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 @Mod(value = Mared.MOD_ID, dist = Dist.CLIENT)
 public class MaredClient {
 
-    public MaredClient() {}
+    public MaredClient() {
+        com.fixmer.mared.technology.world.WorldScanPayload.setViewer(
+            com.fixmer.mared.technology.world.WorldScanScreen::receive);
+    }
 
     @SubscribeEvent
     static void onClientSetup(FMLClientSetupEvent event) {

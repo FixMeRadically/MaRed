@@ -1,4 +1,4 @@
-@@ start|Start|Commands in MaRed 0.5.1|Editor, Explorer and server workflows.|genesis workspace editor help start server
+@@ start|Start|Commands in MaRed 0.5.1a|Editor, Explorer and server workflows.|genesis workspace editor help start server
 Choose a direction in Genesis. Sections and Explorer are on the left, open files are in the center, and Output is at the bottom. Press Ctrl+P to find a file and Ctrl+Shift+P to find an action. F1 opens this handbook. Press it again to return to the pane you were using.
 
 ::: editor|Document tab, path and current line

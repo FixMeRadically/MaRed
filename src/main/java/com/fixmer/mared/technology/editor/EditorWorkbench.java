@@ -137,8 +137,10 @@ public final class EditorWorkbench implements Disposable {
         }
         if(area.height()>100){
             y=Math.min(y+12,area.bottom()-66);
-            button(ctx,new Rect(x,y,Math.min(280,w),22),MaredLang.get("mared.blockbench146.create"),"Blockbench",()->{suspended();sourceEditor().openBlockbench146(true);});
-            button(ctx,new Rect(x,y+28,Math.min(280,w),22),MaredLang.get("mared.blockbench146.open"),"Blockbench",()->{suspended();sourceEditor().openBlockbench146(false);});
+            var mode = section145.id().equals("animations") ? com.fixmer.mared.technology.blockbench.BlockbenchMode.ANIMATE
+                : com.fixmer.mared.technology.blockbench.BlockbenchMode.EDIT;
+            button(ctx,new Rect(x,y,Math.min(280,w),22),MaredLang.get("mared.blockbench146.create"),"Blockbench",()->{suspended();sourceEditor().openBlockbench(true, mode);});
+            button(ctx,new Rect(x,y+28,Math.min(280,w),22),MaredLang.get("mared.blockbench.mode." + mode.id()),"Blockbench",()->{suspended();sourceEditor().openBlockbench(false, mode);});
         }
     }
     private final DevelopmentPane151 development151=new DevelopmentPane151();
@@ -534,6 +536,11 @@ public final class EditorWorkbench implements Disposable {
         var entries=new ArrayList<ContextMenuEntry>();
         if(documentArea())for(String key:List.of("file_menu","run_menu","view_menu"))
             entries.add(ContextMenuEntry.of(wt(key),()->openMenu(key,x,y)));
+        if (net.minecraft.client.Minecraft.getInstance().screen instanceof com.fixmer.mared.gui2.shell.MaredShellScreen shell
+            && com.fixmer.mared.technology.blockbench.DesktopBlockbenchScreen148.canResume(shell)) {
+            entries.add(ContextMenuEntry.of(MaredLang.get("mared.desktop148.resume"),
+                () -> com.fixmer.mared.technology.blockbench.DesktopBlockbenchScreen148.resume(shell)));
+        }
         if (direction145 == Direction.MODS && nativeEditor133()) {
             var actions = sourceEditor().modSectionActions(section145.id(), x, y);
             if (!actions.isEmpty()) {

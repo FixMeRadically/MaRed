@@ -8,7 +8,7 @@ import java.util.Map;
 
 public final class ModSectionTemplates {
     public enum Kind {
-        BLOCK, ENTITY, BLOCK_MODEL, ITEM_MODEL, ANIMATION, ANIMATION_CLIP, CONFIG, TRANSLATION, RECIPE;
+        BLOCK, ENTITY, BLOCK_MODEL, ITEM_MODEL, ANIMATION, ANIMATION_CLIP, CONFIG, TRANSLATION, RECIPE, STORY_ASSEMBLY;
         public String key() { return "mared.mods.template." + name().toLowerCase(Locale.ROOT); }
     }
 
@@ -23,7 +23,7 @@ public final class ModSectionTemplates {
             case "models" -> List.of(Kind.BLOCK_MODEL, Kind.ITEM_MODEL);
             case "animations" -> List.of(Kind.ANIMATION, Kind.ANIMATION_CLIP);
             case "configs" -> List.of(Kind.CONFIG);
-            case "resources" -> List.of(Kind.TRANSLATION, Kind.RECIPE);
+            case "resources" -> List.of(Kind.TRANSLATION, Kind.RECIPE, Kind.STORY_ASSEMBLY);
             default -> List.of();
         };
     }
@@ -89,6 +89,15 @@ public final class ModSectionTemplates {
             case RECIPE -> put(files, data + "recipe/" + name + ".json", """
                     { "type": "minecraft:crafting_shapeless", "ingredients": [{ "item": "minecraft:dirt" }],
                       "result": { "id": "minecraft:clay_ball", "count": 1 } }
+                    """);
+            case STORY_ASSEMBLY -> put(files, data + "story_assemblies/" + name + ".json", """
+                    {
+                      "phase_items": ["minecraft:torch", "minecraft:iron_ingot"],
+                      "pieces": [
+                        {"template": "mared:crossroads/lookout", "x": 0, "z": 0, "anchor": "terrain", "phase": 2},
+                        {"template": "mared:crossroads/commons", "x": 12, "z": 0, "rotation": 90, "anchor": "terrain", "phase": 3}
+                      ]
+                    }
                     """);
         };
         return new Bundle(main, Map.copyOf(files));

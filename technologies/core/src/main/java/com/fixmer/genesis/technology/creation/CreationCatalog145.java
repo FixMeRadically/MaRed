@@ -31,7 +31,7 @@ public final class CreationCatalog145 {
         MODELS=files("models","models",".bbmodel"), ANIMATIONS=files("animations","animations",".animation.json",".bbmodel"),
         CONFIGS=files("configs","config","configs",".toml",".properties",".cfg",".yaml",".yml");
     public static List<Section> sections(Direction direction){var result=new ArrayList<Section>(switch(direction){
-        case MODS -> List.of(PROJECTS,SCRIPTS,files("blocks","block","blocks","blockstates"),files("entities","entity","entities"),MODELS,ANIMATIONS,CONFIGS,files("resources","resources","assets"),files("build",".gradle",".kts",".properties"));
+        case MODS -> List.of(PROJECTS,SCRIPTS,files("blocks","block","blocks","blockstates"),files("entities","entity","entities"),MODELS,ANIMATIONS,CONFIGS,files("resources","resources","assets","story_assemblies"),files("build",".gradle",".kts",".properties"));
         case DATAPACKS -> List.of(PROJECTS,files("functions","function","functions",".mcfunction"),files("recipes","recipe","recipes"),files("loot","loot_table","loot_tables"),files("tags","tags"),files("advancements","advancement","advancements"),SCRIPTS);
         case MAPS -> List.of(tool("commands",Tool.COMMANDS),PROJECTS,SCRIPTS,files("functions","function","functions",".mcfunction"),files("scenarios","scenarios",".mr"),files("data","data",".json"));
         case SERVERS -> List.of(tool("server",Tool.SERVER),tool("server_configs156",Tool.SERVER_TOOLS),tool("server_settings156",Tool.SERVER_TOOLS),tool("server_rights",Tool.SERVER_TOOLS));

@@ -1,10 +1,10 @@
-# MaRed / Genesis 0.5.1
+# MaRed / Genesis 0.5.1a
 
 Minecraft 1.21.1 · NeoForge 21.1.265 · JDK 21
 
 [Сборка, применение, библиотека и перенос](docs/MaRed-1.21.1-RU.md)
 
-[Изменения в 0.5.1](docs/releases/0.5.1.md) · [Обзор мира и устройство инструментария](docs/WORLD_TOOLS_RU.md)
+[Изменения в 0.5.1a](docs/releases/0.5.1a.md) · [Обзор мира и устройство инструментария](docs/WORLD_TOOLS_RU.md)
 
 Supervisor performance stage: [docs/PERFORMANCE_05_RU.md](docs/PERFORMANCE_05_RU.md). Includes mod-cycle-04; see the new guide for protocol 4, watch, timings and optional tuning.
 

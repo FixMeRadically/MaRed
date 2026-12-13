@@ -40,6 +40,9 @@ public final class WorkspaceModelClient147 implements AutoCloseable {
     }
     public CompletableFuture<Model> watch(String path){return request("MODEL_WATCH147",Map.of("path",path)).thenApply(d->new Model(null,d.get("hash147"),Boolean.parseBoolean(d.get("editable147"))));}
     public CompletableFuture<Model> stat(String path){return request("MODEL_STAT147",Map.of("path",path)).thenApply(d->new Model(null,d.get("hash147"),Boolean.parseBoolean(d.get("editable147"))));}
+    public CompletableFuture<Void> refreshCatalog() {
+        return request("VIEW", Map.of()).thenApply(view -> null);
+    }
     public CompletableFuture<Model> open(String path){
         var fields=new TreeMap<String,String>(Map.of("path",path));if(compression149)fields.put("encoding149","zlib");
         return request("MODEL_OPEN147",fields).thenCompose(data->{

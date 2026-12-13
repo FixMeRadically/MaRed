@@ -113,6 +113,7 @@ public final class MaredShellScreen extends MaredScreen {
     @Override
     public void removed() {
         if(suspendedForSettings){MaredScale.unbind();return;}
+        com.fixmer.mared.technology.blockbench.DesktopBlockbenchScreen148.closeDetached(this);
         if (runtime != null) {
             runtime.dispose();
             runtime = null;

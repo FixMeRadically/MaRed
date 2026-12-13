@@ -1,0 +1,14 @@
+{
+  "phase_items": ["minecraft:torch", "minecraft:iron_ingot"],
+  "pieces": [
+    {"template": "mared:crossroads/commons", "x": 9, "z": 9, "anchor": "terrain", "phase": 3},
+    {"template": "mared:crossroads/lookout", "x": 0, "z": 0, "anchor": "terrain", "phase": 2},
+    {"template": "mared:crossroads/lookout", "x": 22, "z": 0, "rotation": 90, "anchor": "terrain", "phase": 2},
+    {"template": "mared:crossroads/lookout", "x": 22, "z": 22, "rotation": 180, "anchor": "terrain", "phase": 2},
+    {"template": "mared:crossroads/lookout", "x": 0, "z": 22, "rotation": 270, "anchor": "terrain", "phase": 2},
+    {"template": "mared:crossroads/walk", "x": 13, "z": 0, "anchor": "terrain", "phase": 1},
+    {"template": "mared:crossroads/walk", "x": 13, "z": 20, "anchor": "terrain", "phase": 1},
+    {"template": "mared:crossroads/walk", "x": 0, "z": 13, "rotation": 90, "anchor": "terrain", "phase": 1},
+    {"template": "mared:crossroads/walk", "x": 20, "z": 13, "rotation": 90, "anchor": "terrain", "phase": 1}
+  ]
+}

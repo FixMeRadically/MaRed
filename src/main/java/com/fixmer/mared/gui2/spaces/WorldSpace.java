@@ -1,6 +1,7 @@
 package com.fixmer.mared.gui2.spaces;
 
 import com.fixmer.genesis.technology.creation.CreationCatalog145.Direction;
+import com.fixmer.genesis.technology.creation.ArtworkPalette;
 import com.fixmer.genesis.technology.editor.EditorLayout.Rect;
 import com.fixmer.genesis.technology.editor.WorkbenchTheme;
 import com.fixmer.genesis.technology.editor.WorkbenchTheme.Role;
@@ -9,6 +10,9 @@ import com.fixmer.genesis.technology.world.WorldTerrain;
 import com.fixmer.mared.Mared;
 import com.fixmer.mared.MaredLang;
 import com.fixmer.mared.gui2.framework.core.MaredRenderContext;
+import com.fixmer.mared.gui2.framework.overlay.ContextMenuEntry;
+import com.fixmer.mared.gui2.framework.overlay.ContextMenuOverlay;
+import com.fixmer.mared.gui2.framework.overlay.NameDialogOverlay;
 import com.fixmer.mared.gui2.framework.render.TextUtils;
 import com.fixmer.mared.gui2.genesis.render.GenesisSceneRenderer;
 import com.fixmer.mared.gui2.genesis.render.WorldTerrainRenderer;
@@ -16,21 +20,28 @@ import com.fixmer.mared.gui2.navigation.MaredNavigation;
 import com.fixmer.mared.gui2.navigation.MaredSpace;
 import com.fixmer.mared.gui2.navigation.SpaceCameraState;
 import com.fixmer.mared.gui2.navigation.SpaceId;
+import com.fixmer.mared.gui2.runtime.RuntimeProvider;
 import com.fixmer.mared.technology.editor.WorkbenchPaint;
 import com.fixmer.mared.technology.editor.WorkbenchPreferences;
 import com.fixmer.mared.technology.world.ClientWorldSurvey;
 import com.fixmer.mared.technology.world.WorldPreviewData;
 import com.fixmer.mared.technology.world.WorldPreviewLauncher;
+import com.fixmer.mared.technology.world.WorldScanPayload;
+import com.fixmer.mared.technology.world.WorldScanScreen;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.util.ArrayList;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.resources.ResourceLocation;
 import org.lwjgl.glfw.GLFW;
 
 import static com.fixmer.mared.technology.editor.GenesisEditorVisuals.*;
 
 /** The world, its analysis and the inspection tools all use the same published snapshot. */
 public final class WorldSpace implements MaredSpace {
-    private enum Action { PROJECTS, REFRESH, VIEW, LAYER, CSV, COPY }
-    private enum Layer { BLOCKS, ELEVATION, STRUCTURES }
+    private enum Action { PROJECTS, REFRESH, VIEW, LAYER, CSV, TOOLS, COPY }
+    private enum Layer { BLOCKS, ELEVATION, SLOPE, BIOMES, STRUCTURES }
     private static final Action[] ACTIONS = Action.values();
     private static final int COLUMNS_PER_TICK = WorldSurvey.SIDE * 4;
 
@@ -52,6 +63,8 @@ public final class WorldSpace implements MaredSpace {
     private int selection = -1;
     private Action focused;
     private String feedback = "";
+    private boolean heightProfile;
+    private String toolReply = "";
 
     public WorldSpace(MaredNavigation navigation, WorkbenchPreferences preferences) {
         this.navigation = navigation;
@@ -87,6 +100,11 @@ public final class WorldSpace implements MaredSpace {
     }
 
     @Override public void tick(float dt) {
+        String reply = WorldScanScreen.latestStatus();
+        if (!reply.equals(toolReply)) {
+            toolReply = reply;
+            if (!reply.isEmpty()) feedback = "";
+        }
         if (preview != null) {
             if (structureReport == null && feedback.isEmpty() && preview.result().isDone()) {
                 try {
@@ -150,19 +168,31 @@ public final class WorldSpace implements MaredSpace {
 
     private void refresh() {
         level = activeLevel();
+        if (level != null) {
+            var player = Minecraft.getInstance().player;
+            if (player != null) {
+                centerAt(player.getBlockX(), player.getBlockZ());
+                return;
+            }
+        }
+        resetView();
+        scan = null;
+    }
+
+    private void resetView() {
         snapshot = null;
         discardStructures();
         frame = null;
         selection = -1;
         feedback = "";
         heldButton = -1;
-        if (level == null) {
-            scan = null;
-            return;
-        }
-        var player = Minecraft.getInstance().player;
-        scan = new WorldSurvey.Scan(WorldSurvey.Region.centered(level.dimension().location().toString(),
-                player.getBlockX(), player.getBlockZ()));
+    }
+
+    private void centerAt(int x, int z) {
+        if (level == null) return;
+        resetView();
+        preview = null;
+        scan = new WorldSurvey.Scan(WorldSurvey.Region.centered(level.dimension().location().toString(), x, z));
     }
 
     @Override public void render(MaredRenderContext ctx) {
@@ -197,7 +227,7 @@ public final class WorldSpace implements MaredSpace {
             int right = toolbar.x() + (i + 1) * toolbar.width() / Action.COPY.ordinal();
             button(ctx, ACTIONS[i], new Rect(left, toolbar.y(), Math.max(0, right - left - 3), toolbar.height()));
         }
-        String message = feedback.isEmpty() ? tr("controls") : tr(feedback);
+        String message = !feedback.isEmpty() ? tr(feedback) : toolReply.isEmpty() ? tr("controls") : toolReply;
         label(ctx, footer, footer.y(), message, dim());
     }
 
@@ -269,6 +299,16 @@ public final class WorldSpace implements MaredSpace {
                 float height = (point.y() - summary.minY()) / (float) Math.max(1, summary.maxY() - summary.minY());
                 yield WorldTerrainRenderer.elevationColor(height);
             }
+            case SLOPE -> {
+                int step = steepness(index);
+                yield step < 0 ? WorkbenchTheme.blend(point.color(), sunken(), .63f)
+                    : WorkbenchTheme.blend(0xff478f6e, 0xffe68252, Math.min(1, step / 7f));
+            }
+            case BIOMES -> {
+                int hash = point.biome().hashCode();
+                int tint = 0xff000000 | 0x606060 | (hash & 0x9f9f9f);
+                yield WorkbenchTheme.blend(point.color(), tint, .72f);
+            }
             case STRUCTURES -> footprints[index] == null ? WorkbenchTheme.blend(point.color(), sunken(), .63f)
                     : WorkbenchTheme.blend(accent(), 0xffffe2a8, .57f);
         };
@@ -288,6 +328,11 @@ public final class WorldSpace implements MaredSpace {
         y += 19;
         label(ctx, bounds, y, MaredLang.format("mared.world.heights", summary.minY(), summary.maxY()), text());
         y += 12;
+        if (heightProfile && selectedPoint() != null) {
+            label(ctx, bounds, y, tr("tools.profile") + " · Z " + selectedPoint().z(), dim());
+            drawProfile(ctx, bounds, y + 13, Math.max(0, bounds.bottom() - y - 15), summary.minY(), summary.maxY());
+            return;
+        }
         if (summary.minY() != summary.maxY() && y + 20 <= bounds.bottom()) {
             drawElevationChart(ctx, bounds, y, summary);
             y += 24;
@@ -363,9 +408,12 @@ public final class WorldSpace implements MaredSpace {
             case LAYER -> tr(switch (nextLayer()) {
                 case BLOCKS -> "surface";
                 case ELEVATION -> "elevation";
+                case SLOPE -> "tools.slope";
+                case BIOMES -> "tools.biomes";
                 case STRUCTURES -> "preview.structures";
             });
             case CSV -> tr("csv");
+            case TOOLS -> tr("tools.title");
             case COPY -> tr("copy");
         };
         Role role = action == Action.PROJECTS ? Role.PRIMARY : Role.NORMAL;
@@ -375,7 +423,7 @@ public final class WorldSpace implements MaredSpace {
 
     private boolean enabled(Action action) {
         return switch (action) {
-            case PROJECTS -> true;
+            case PROJECTS, TOOLS -> true;
             case REFRESH -> level != null || preview != null;
             case VIEW, LAYER, CSV -> snapshot != null && snapshot.summary().surfaces() > 0;
             case COPY -> selectedPoint() != null;
@@ -400,6 +448,7 @@ public final class WorldSpace implements MaredSpace {
             case VIEW -> setCamera(camera.pitch() == Math.PI / 2 ? WorldTerrain.Camera.home() : camera.topDown());
             case LAYER -> layer = nextLayer();
             case CSV -> copy(snapshot.toCsv(), "copied_csv");
+            case TOOLS -> openTools();
             case COPY -> copy(selectedPoint().coordinates(), "copied_coordinates");
         }
     }
@@ -407,7 +456,9 @@ public final class WorldSpace implements MaredSpace {
     private Layer nextLayer() {
         return switch (layer) {
             case BLOCKS -> Layer.ELEVATION;
-            case ELEVATION -> footprints == null ? Layer.BLOCKS : Layer.STRUCTURES;
+            case ELEVATION -> Layer.SLOPE;
+            case SLOPE -> Layer.BIOMES;
+            case BIOMES -> footprints == null ? Layer.BLOCKS : Layer.STRUCTURES;
             case STRUCTURES -> Layer.BLOCKS;
         };
     }
@@ -419,6 +470,155 @@ public final class WorldSpace implements MaredSpace {
 
     private WorldSurvey.Surface selectedPoint() {
         return snapshot == null || selection < 0 ? null : snapshot.at(selection);
+    }
+
+    private int steepness(int index) {
+        int x = index % WorldSurvey.SIDE, z = index / WorldSurvey.SIDE;
+        int y = snapshot.at(index).y();
+        int result = -1;
+        for (int[] offset : NEIGHBORS) {
+            int nx = x + offset[0], nz = z + offset[1];
+            if (nx < 0 || nx >= WorldSurvey.SIDE || nz < 0 || nz >= WorldSurvey.SIDE) continue;
+            var adjacent = snapshot.at(nx + nz * WorldSurvey.SIDE);
+            if (adjacent != null) result = Math.max(result, Math.abs(y - adjacent.y()));
+        }
+        return result;
+    }
+
+    private static final int[][] NEIGHBORS = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+
+    private void drawProfile(MaredRenderContext ctx, Rect bounds, int top, int height, int minY, int maxY) {
+        if (height < 5) return;
+        int row = selection / WorldSurvey.SIDE;
+        for (int x = 0; x < WorldSurvey.SIDE; x++) {
+            var point = snapshot.at(row * WorldSurvey.SIDE + x);
+            if (point == null) continue;
+            int left = bounds.x() + x * bounds.width() / WorldSurvey.SIDE;
+            int right = bounds.x() + (x + 1) * bounds.width() / WorldSurvey.SIDE;
+            int barHeight = 1 + (height - 1) * (point.y() - minY) / Math.max(1, maxY - minY);
+            if (right > left) ctx.graphics().fill(left, top + height - barHeight, right, top + height,
+                x == selection % WorldSurvey.SIDE ? accent() : point.color());
+        }
+    }
+
+    private void openTools() {
+        var client = Minecraft.getInstance();
+        var runtime = RuntimeProvider.peek();
+        if (runtime == null) return;
+        var anchor = buttons[Action.TOOLS.ordinal()];
+        boolean local = client.level != null && client.player != null;
+        boolean server = local && client.player.hasPermissions(2) && client.getConnection() != null
+            && client.getConnection().hasChannel(WorldScanPayload.channelId());
+        boolean overworld = server && client.level.dimension() == net.minecraft.world.level.Level.OVERWORLD;
+        var entries = new ArrayList<ContextMenuEntry>();
+        entries.add(tool("center", local, () -> field("center", 2, "", fields -> {
+            level = activeLevel();
+            centerAt(Integer.parseInt(fields[0]), Integer.parseInt(fields[1]));
+        })));
+        entries.add(tool("profile", selectedPoint() != null, () -> heightProfile = !heightProfile));
+        entries.add(tool("profile_csv", selectedPoint() != null, this::copyProfile));
+        entries.add(tool("palette", snapshot != null && snapshot.summary().surfaces() > 0, this::exportPalette));
+        entries.add(tool("reset_camera", snapshot != null, () -> setCamera(WorldTerrain.Camera.home())));
+        entries.add(ContextMenuEntry.divider());
+        entries.add(tool("scan", server, () -> field("scan", 3, " 20000",
+            fields -> send("scan " + String.join(" ", fields)))));
+        entries.add(tool("map", WorldScanScreen.available(), WorldScanScreen::openLatest));
+        entries.add(tool("scan_status", server, () -> send("scan status")));
+        entries.add(tool("scan_cancel", server, () -> send("scan cancel")));
+        entries.add(ContextMenuEntry.divider());
+        entries.add(tool("assembly_menu", overworld, () -> openAssemblyTools(anchor)));
+        entries.add(tool("reply", !toolReply.isEmpty(), () -> copy(toolReply, "tools.reply_copied")));
+        runtime.session().overlayManager().push(new ContextMenuOverlay(anchor.x(), anchor.bottom() + 2, entries).category(accent()));
+    }
+
+    private void openAssemblyTools(Rect anchor) {
+        var runtime = RuntimeProvider.peek();
+        if (runtime == null) return;
+        var entries = java.util.List.of(
+            tool("assembly_check", true, () -> assemblyInput("check")),
+            tool("assembly_plan", true, () -> assemblyInput("plan")),
+            tool("assembly_status", true, () -> send("assembly status")),
+            tool("assembly_phase", true, () -> send("assembly unlock")),
+            tool("assembly_pause", true, () -> send("assembly pause")),
+            tool("assembly_resume", true, () -> send("assembly resume")),
+            tool("assembly_retry", true, () -> send("assembly retry")),
+            tool("assembly_archive", true, () -> send("assembly archive")));
+        runtime.session().overlayManager().push(new ContextMenuOverlay(anchor.x(), anchor.bottom() + 2, entries).category(accent()));
+    }
+
+    private static ContextMenuEntry tool(String key, boolean enabled, Runnable action) {
+        return new ContextMenuEntry(tr("tools." + key), action, enabled, false);
+    }
+
+    private void assemblyInput(String command) {
+        field("assembly_" + command, 4, " mared:crossroads", fields -> send("assembly " + command + " " + String.join(" ", fields)));
+    }
+
+    private void field(String key, int form, String suffix, java.util.function.Consumer<String[]> accept) {
+        var runtime = RuntimeProvider.peek();
+        var player = Minecraft.getInstance().player;
+        if (runtime == null || player == null) return;
+        var point = selectedPoint();
+        String coordinates = point == null ? player.getBlockX() + " " + player.getBlockZ() : point.x() + " " + point.z();
+        runtime.session().overlayManager().push(new NameDialogOverlay(tr("tools." + key),
+            value -> accept.accept(value.strip().split("\\s+")), accent(), false,
+            value -> validField(value, form) ? null : tr("tools.invalid"))
+            .customInput().inputLabel("mared.world.tools.input".concat(Integer.toString(form)))
+            .acceptLabel(form == 4 && key.equals("assembly_plan") ? "mared.world.tools.place" : "mared.world.tools.run")
+            .maxLength(180).initialValue(coordinates + suffix));
+    }
+
+    private static boolean validField(String value, int form) {
+        String[] parts = value.strip().split("\\s+");
+        if (parts.length != Math.min(form, 3)) return false;
+        try {
+            for (int i = 0; i < 2; i++) {
+                if (Math.abs((long) Integer.parseInt(parts[i])) > 30_000_000) return false;
+            }
+            if (form == 3) {
+                int radius = Integer.parseInt(parts[2]);
+                return radius >= 64 && radius <= 20_000;
+            }
+            return form != 4 || ResourceLocation.tryParse(parts[2]) != null;
+        } catch (NumberFormatException invalid) {
+            return false;
+        }
+    }
+
+    private static void send(String command) {
+        var connection = Minecraft.getInstance().getConnection();
+        if (connection != null && connection.hasChannel(WorldScanPayload.channelId())) connection.sendCommand("maredworld " + command);
+    }
+
+    private void copyProfile() {
+        if (selectedPoint() == null) return;
+        var csv = new StringBuilder("x,y,z,block,biome\n");
+        int row = selection / WorldSurvey.SIDE;
+        for (int x = 0; x < WorldSurvey.SIDE; x++) {
+            var point = snapshot.at(row * WorldSurvey.SIDE + x);
+            if (point != null) csv.append(point.x()).append(',').append(point.y()).append(',').append(point.z()).append(',')
+                .append(point.block()).append(',').append(point.biome()).append('\n');
+        }
+        copy(csv.toString(), "copied_csv");
+    }
+
+    private void exportPalette() {
+        if (snapshot == null || snapshot.summary().surfaces() == 0) return;
+        int[] pixels = new int[WorldSurvey.TOTAL];
+        for (int i = 0; i < pixels.length; i++) {
+            var sample = snapshot.at(i);
+            if (sample != null) pixels[i] = sample.color();
+        }
+        var folder = Minecraft.getInstance().gameDirectory.toPath().resolve("mared/palettes");
+        try {
+            Files.createDirectories(folder);
+            var file = Files.createTempFile(folder, "terrain-", ".gpl");
+            Files.writeString(file, ArtworkPalette.gimp(ArtworkPalette.used(32, pixels)));
+            copy(file.toAbsolutePath().normalize().toString(), "tools.palette_saved");
+        } catch (IOException failure) {
+            Mared.LOGGER.warn("Could not export terrain palette", failure);
+            feedback = "tools.palette_failed";
+        }
     }
 
     @Override public boolean mouseClicked(double x, double y, int button) {
