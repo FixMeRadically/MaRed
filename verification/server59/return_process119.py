@@ -24,6 +24,15 @@ class Child:
 def process(java,classpath):
  case=tests.Return119();case.setUp();w=case.w;events=[];count=0
  try:
+  if os.name=='nt':
+   # Exercise a real JVM launch after restoring a JAR whose destination exceeds MAX_PATH.
+   extra='mared-'+('z'*109)+'.jar'
+   (rt.copy_path(w.source)/'mods'/extra).write_bytes((w.source/'mods/test.jar').read_bytes())
+   case.before[str(Path('mods')/extra)]=b'old code'
+   w.baseline=rt.files(rt.copy_path(w.source)/'mods')
+   folder=case.root/('repeat-'+'x'*max(0,142-len(str(case.root))))
+   folder.mkdir();w.root=folder
+   assert len(str(folder/'return119/generations/client-1/mods'/extra))>260
   w.spec['clientCommand']=[java,'-cp',classpath,'com.fixmer.genesis.technology.server.remote.RemoteReturnChecks119','--gameDir','{profile}'];w.job_factory=Child
   def watch(notify,cancel,ask):
    nonlocal count
@@ -39,8 +48,8 @@ def process(java,classpath):
    assert check.returncode==0,check.stderr
   w.stop();w.job.close();w.job=None
   profile=w.root/'generations/client-1'
-  assert rt.files(profile/'mods')==w.baseline and not (profile/'saves').exists()
-  assert case.before=={str(p.relative_to(w.source)):p.read_bytes() for p in w.source.rglob('*') if p.is_file()}
+  assert rt.files(rt.copy_path(profile)/'mods')==w.baseline and not (profile/'saves').exists()
+  assert case.before=={str(p.relative_to(rt.copy_path(w.source))):p.read_bytes() for p in rt.copy_path(w.source).rglob('*') if p.is_file()}
   command=w.command('JOIN');env=dict(os.environ,GENESIS_REMOTE70_ROOT=str(w.root),GENESIS_REMOTE70_RUN=w.id)
   check=subprocess.run([java,'-cp',classpath,'com.fixmer.genesis.technology.server.remote.RemoteReturnChecks119','reject-join'],cwd=profile,env=env,capture_output=True,text=True,timeout=15)
   assert check.returncode==0,check.stdout+check.stderr

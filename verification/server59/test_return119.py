@@ -19,7 +19,10 @@ class Job:
 
 class Return119(unittest.TestCase):
  def setUp(self):
-  self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup);self.base=Path(self.tmp.name);self.source=self.base/'source';(self.source/'mods').mkdir(parents=True)
+  # Cleanup must be able to traverse the long paths the worker creates on Windows.
+  parent=Path(tempfile.gettempdir())
+  self.tmp=tempfile.TemporaryDirectory(dir=rt.copy_path(parent));self.addCleanup(self.tmp.cleanup)
+  self.base=parent/Path(self.tmp.name).name;self.source=self.base/'source';(self.source/'mods').mkdir(parents=True)
   with zipfile.ZipFile(self.source/'mods/mared.jar','w') as z:z.writestr(rt.ADAPTER,b'adapter fixture')
   (self.source/'mods/test.jar').write_bytes(b'old code');(self.source/'saves/world').mkdir(parents=True);(self.source/'saves/world/level.dat').write_bytes(b'world not copied')
   (self.source/'config').mkdir();(self.source/'config/settings.txt').write_text('old settings')
@@ -39,11 +42,22 @@ class Return119(unittest.TestCase):
    rt.restore_menu(self.w,ValueError(error),self.messages.append,lambda:False,lambda msg:False)
    self.assertEqual(watch.call_count,1)
  def test_restore_new_copy_and_report(self):
-  oldjob=self.w.job;self.restore();self.assertTrue(oldjob.closed);profile=self.w.root/'generations/client-1';self.assertEqual(rt.files(profile/'mods'),self.w.baseline);self.assertFalse((profile/'saves').exists());self.assertEqual(self.before,{str(p.relative_to(self.source)):p.read_bytes() for p in self.source.rglob('*') if p.is_file()});self.assertEqual(self.w.config['return119'],'MENU_ONLY');self.assertNotIn('--quickPlayMultiplayer',self.w.spec['clientCommand']);self.assertIsNone(self.w.gate73);self.assertEqual(read(profile/'remote70.marker',self.w.key),self.w.config);self.assertIn('kind=hold91',(profile/'config/mared/dev/resume.properties').read_text());text=(profile/'config/mared/dev/failures101'/self.id/'console.log').read_text();self.assertNotIn('hidden-token',text);self.assertNotIn('hidden-password',text);self.assertNotIn('hidden-bearer',text);self.assertIn('loader error',text);self.assertEqual(json.loads((self.root/'return119.json').read_text())['status'],'RESTORED');self.assertIn('BASELINE_READY',self.messages)
+  oldjob=self.w.job;self.restore();self.assertTrue(oldjob.closed);profile=rt.copy_path(self.w.root)/'generations/client-1';self.assertEqual(rt.files(profile/'mods'),self.w.baseline);self.assertFalse((profile/'saves').exists());self.assertEqual(self.before,{str(p.relative_to(self.source)):p.read_bytes() for p in self.source.rglob('*') if p.is_file()});self.assertEqual(self.w.config['return119'],'MENU_ONLY');self.assertNotIn('--quickPlayMultiplayer',self.w.spec['clientCommand']);self.assertIsNone(self.w.gate73);self.assertEqual(read(profile/'remote70.marker',self.w.key),self.w.config);self.assertIn('kind=hold91',(profile/'config/mared/dev/resume.properties').read_text());text=(profile/'config/mared/dev/failures101'/self.id/'console.log').read_text();self.assertNotIn('hidden-token',text);self.assertNotIn('hidden-password',text);self.assertNotIn('hidden-bearer',text);self.assertIn('loader error',text);self.assertEqual(json.loads((self.root/'return119.json').read_text())['status'],'RESTORED');self.assertIn('BASELINE_READY',self.messages)
+ @unittest.skipUnless(os.name=='nt','Win32 long paths')
+ def test_long_report_and_config_survive_windows_return(self):
+  nested=Path('config')/('nested-'+'x'*72)/('y'*76)/('z'*76)/'settings.json'
+  original=rt.copy_path(self.source)/nested
+  original.parent.mkdir(parents=True);original.write_bytes(b'{}')
+  self.restore()
+  profile=rt.copy_path(self.w.root)/'generations/client-1'
+  self.assertGreater(len(str(profile/nested)),264)
+  self.assertEqual((profile/nested).read_bytes(),original.read_bytes())
+  self.assertTrue((profile/'config/mared/dev/failures101'/self.id/'report.properties').is_file())
+  self.assertEqual(self.w.root,self.root/'return119')
  def test_unreadable_log_does_not_block_return(self):
   with patch.object(Path,'open',side_effect=PermissionError()):self.assertIn('unavailable',rt.tail(self.root/'client.log'))
  def test_crash_log_redacted(self):
-  folder=self.root/'generations/client-1/crash-reports';folder.mkdir();(folder/'crash.txt').write_text('crash password=secret119');self.restore();text=(self.w.root/'generations/client-1/config/mared/dev/failures101'/self.id/'crash.log').read_text();self.assertIn('crash',text);self.assertNotIn('secret119',text)
+  folder=self.root/'generations/client-1/crash-reports';folder.mkdir();(folder/'crash.txt').write_text('crash password=secret119');self.restore();text=(rt.copy_path(self.w.root)/'generations/client-1/config/mared/dev/failures101'/self.id/'crash.log').read_text();self.assertIn('crash',text);self.assertNotIn('secret119',text)
  def test_sealed_owned_exit_survives_handle_close(self):
   job=Job(0);job.empty=lambda:True;lease=repeat71.OwnedLease71(job);lease.seal119();job.close();job.status=lambda:(_ for _ in ()).throw(RuntimeError('closed handle'));self.assertTrue(lease.closed());self.assertTrue(lease.normal())
  def test_live_owned_exit_cannot_be_sealed(self):

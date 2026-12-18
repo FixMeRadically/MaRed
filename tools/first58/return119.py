@@ -35,7 +35,7 @@ def adapter(w):
   root=safe(Path(w.spec['devSnapshot']['source']))
   return any(safe(root/'mods'/group/ADAPTER).is_file() for group,_ in w.spec['devSnapshot']['roots'])
  for name in w.approved['bootstrap']:
-  with zipfile.ZipFile(safe(w.source/'mods'/name)) as jar:
+  with zipfile.ZipFile(safe(copy_path(w.source)/'mods'/name)) as jar:
    if ADAPTER in jar.namelist():return True
  return False
 
@@ -97,6 +97,13 @@ def report(profile,oldroot,code,run):
  atomic(folder.parent/'latest.properties',('schema=101\nid='+run+'\n').encode('ascii'))
 
 
+def copy_path(path):
+ """Use Win32 extended paths only for private I/O. Never put them into JVM arguments."""
+ p=safe(path)
+ if os.name!='nt' or p.drive.startswith(('\\\\?\\','\\\\.\\')):return p
+ prefix='\\\\?\\'
+ return safe(Path(prefix+'UNC\\'+str(p)[2:] if p.drive.startswith('\\\\') else prefix+str(p)))
+
 def restore_menu(w,error,notify,cancel,ask,wait_lifetime=True):
  # All exceptions propagate: one failed return never recursively starts another game.
  w.return_attempt119=True;oldroot=w.root;code=error.args[0];result={'schema':119,'status':'PREPARING','reason':code,'automaticJoin':False,'attempts':1}
@@ -104,12 +111,13 @@ def restore_menu(w,error,notify,cancel,ask,wait_lifetime=True):
  try:
   quiet(w)
   if cancel() or w.cancelled():raise InterruptedError('REMOTE70_CANCELLED')
-  if not w.lease.closed() or not w.lease.normal() or files(w.source/'mods')!=w.baseline:raise ValueError('REMOTE70_SOURCE_CHANGED')
+  if not w.lease.closed() or not w.lease.normal() or files(copy_path(w.source)/'mods')!=w.baseline:raise ValueError('REMOTE70_SOURCE_CHANGED')
   if not adapter(w):raise ValueError('RETURN119_ADAPTER_REQUIRED')
-  root=safe(oldroot/'return119');root.mkdir();(root/'generations').mkdir();profile=root/'generations/client-1.building'
-  live_client_snapshot(w.source,profile,lambda:cancel() or w.cancelled(),excluded={'mods.before70','remote70-temp'})
+  root=safe(oldroot/'return119');io_root=copy_path(root)
+  io_root.mkdir();(io_root/'generations').mkdir();profile=io_root/'generations/client-1.building'
+  live_client_snapshot(copy_path(w.source),profile,lambda:cancel() or w.cancelled(),excluded={'mods.before70','remote70-temp'})
   if w.spec.get('devSnapshot'):clone(safe(Path(w.spec['devSnapshot']['source'])),profile/'.genesis-dev62')
-  if files(profile/'mods')!=w.baseline or files(w.source/'mods')!=w.baseline:raise ValueError('REMOTE70_SOURCE_CHANGED')
+  if files(profile/'mods')!=w.baseline or files(copy_path(w.source)/'mods')!=w.baseline:raise ValueError('REMOTE70_SOURCE_CHANGED')
   # Never replay inherited world/server resume intent. Local worlds were excluded by the copier.
   resume=safe(profile/'config/mared/dev/resume.properties');resume.parent.mkdir(parents=True,exist_ok=True)
   atomic(resume,('id='+str(uuid.uuid4())+'\nkind=hold91\nsourcePid=0\ncreatedAt='+str(int(time.time()*1000))+'\n').encode('ascii'))
@@ -122,12 +130,12 @@ def restore_menu(w,error,notify,cancel,ask,wait_lifetime=True):
    from .control73 import device_binding
    config.update(device_binding(w))
   report(profile,oldroot,code,w.id)
-  atomic(root/'channel.key',key,new=True);write(root/'session70',key,config);write(profile/'remote70.marker',key,config)
-  profile.rename(root/'generations/client-1');profile=root/'generations/client-1'
+  atomic(io_root/'channel.key',key,new=True);write(io_root/'session70',key,config);write(profile/'remote70.marker',key,config)
+  profile.rename(io_root/'generations/client-1')
   # Original update gate is never reused to authorize old-code JOIN. Source credentials stay private.
   w.root=root;w.key=key;w.config=config;w.seq=0;w.pending_command=None;w.gate73=None;w.returning119=True
   w.spec=dict(w.spec,clientCommand=menu_argv(w.spec['clientCommand']))
-  json_write(root/'launch-private70.json',w.spec,new=True)
+  json_write(io_root/'launch-private70.json',w.spec,new=True)
   if cancel() or w.cancelled():raise InterruptedError('REMOTE70_CANCELLED')
   w.start()
   w.wait(lambda:w.status() and w.status()['phase']=='MENU_FRAME_READY',120,'RETURN119_MENU_TIMEOUT')

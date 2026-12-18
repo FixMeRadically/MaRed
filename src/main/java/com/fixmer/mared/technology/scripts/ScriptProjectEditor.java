@@ -1928,10 +1928,6 @@ public final class ScriptProjectEditor extends MaredComponent implements Disposa
                             () -> openBlockbench(true, mode), canManageFiles(), false));
                     }
                 }
-                for (var kind : ModSectionTemplates.forSection(section)) {
-                    boolean enabled = importedGradle && canManageFiles() && !sharedActive132();
-                    actions.add(new ContextMenuEntry(MaredLang.get(kind.key()), () -> createModTemplate(kind), enabled, false));
-                }
                 if (section.equals("models")) actions.add(new ContextMenuEntry(
                         MaredLang.get("mared.mods.preview_model"), this::previewModel, activeJson(), false));
                 if (section.equals("animations")) actions.add(new ContextMenuEntry(
@@ -1941,15 +1937,128 @@ public final class ScriptProjectEditor extends MaredComponent implements Disposa
                 if (activeJson()) actions.add(ContextMenuEntry.of(MaredLang.get("mared.mods.verify_json"), this::verifyJson));
             }
         }
+        boolean local = importedGradle && canBrowseFiles() && !sharedActive132();
+        for (var kind : ModSectionTemplates.forSection(section)) {
+            actions.add(new ContextMenuEntry(MaredLang.get(kind.key()), () -> createModTemplate(kind),
+                    local && canManageFiles(), false));
+        }
+        if (local && active != null && documents.containsKey(active)) {
+            String id = ModProjectAudit.resourceId(active.file, documents.get(active).currentText());
+            String path = active.file;
+            if (!id.isEmpty()) actions.add(ContextMenuEntry.of(MaredLang.get("mared.mods.related") + " · " + id,
+                    () -> relatedModFiles(path, id, x, y)));
+        }
+        actions.add(new ContextMenuEntry(MaredLang.get("mared.mods.audit"), () -> auditMod(x, y), local, false));
         return actions;
     }
 
-    private void createModTemplate(ModSectionTemplates.Kind kind) {
-        if (!importedGradle || !canManageFiles() || sharedActive132()) return;
+    private ModProjectAudit.Source modSources(Project target) {
+        var drafts = new HashMap<String, String>();
+        documents.forEach((key, doc) -> {
+            if (key.project.equals(target.id())) drafts.put(key.file, doc.currentText());
+        });
+        return path -> drafts.containsKey(path) ? drafts.get(path) : storage.read(target.id(), path);
+    }
+
+    private void relatedModFiles(String path, String id, int x, int y) {
+        if (!canBrowseFiles() || !importedGradle || sharedActive132()) return;
         Project target = project;
-        overlays.push(new NameDialogOverlay(MaredLang.get(kind.key()), id -> {
-            if (!canManageFiles() || project != target) return;
-            var template = ModSectionTemplates.create(kind, id);
+        var source = modSources(target);
+        submit(() -> ModProjectAudit.related(path, id, storage.entries(target.id()), source), result -> {
+            if (target != project) return;
+            var rows = new ArrayList<ContextMenuEntry>();
+            rows.add(ContextMenuEntry.disabled(id));
+            for (var entry : (List<?>) result) {
+                String file = entry.toString();
+                rows.add(ContextMenuEntry.of(file, () -> {
+                    if (target != project || !canBrowseFiles()) return;
+                    if (file.endsWith(".png")) previewTexture(file);
+                    else open(file);
+                }));
+            }
+            if (rows.size() == 1) rows.add(ContextMenuEntry.disabled(tr("search_no_results")));
+            overlays.push(new ContextMenuOverlay(x, y, rows).category(accent()));
+        });
+    }
+
+    private void auditMod(int x, int y) {
+        if (!canBrowseFiles() || !importedGradle || sharedActive132()) return;
+        Project target = project;
+        var source = modSources(target);
+        submit(() -> ModProjectAudit.inspect(storage.entries(target.id()), source), result -> {
+            if (target != project) return;
+            var audit = (ModProjectAudit.Report) result;
+            var rows = new ArrayList<ContextMenuEntry>();
+            rows.add(ContextMenuEntry.disabled(MaredLang.get("mared.mods.checked") + " " + audit.checked()));
+            if (audit.partial()) rows.add(ContextMenuEntry.disabled(MaredLang.get("mared.mods.partial")));
+            if (audit.issues().isEmpty() && !audit.partial() && audit.checked() > 0)
+                rows.add(ContextMenuEntry.disabled(MaredLang.get("mared.mods.clean")));
+            for (var issue : audit.issues()) {
+                String detail = issue.detail().isEmpty() ? "" : " · " + issue.detail();
+                rows.add(ContextMenuEntry.of(MaredLang.get("mared.mods.issue." + issue.reason()) + " · "
+                        + issue.path() + detail, () -> {
+                    if (target == project && canBrowseFiles()) open(issue.path());
+                }));
+            }
+            overlays.push(new ContextMenuOverlay(x, y, rows).category(accent()));
+        });
+    }
+
+    private boolean canCreateMod(Project target) {
+        return project == target && importedGradle && canManageFiles() && !sharedActive132();
+    }
+
+    private void createModTemplate(ModSectionTemplates.Kind kind) {
+        Project target = project;
+        if (!canCreateMod(target)) return;
+        var source = modSources(target);
+        submit(() -> ModProjectAudit.namespaces(storage.entries(target.id()), source), result -> {
+            if (!canCreateMod(target)) return;
+            var ids = (Set<?>) result;
+            String namespace = ids.size() == 1 ? ids.iterator().next().toString() : "example";
+            String initial = namespace + ":" + (kind == ModSectionTemplates.Kind.TRANSLATION ? "ru_ru" : "example_entry");
+            overlays.push(new NameDialogOverlay(MaredLang.get(kind.key()), id -> {
+                if (canCreateMod(target)) templateInput(target, kind, id, new ArrayList<>());
+            }, accent(), false, id -> {
+                try {
+                    var template = ModSectionTemplates.create(kind, id);
+                    if (template.mainFile().endsWith(".java") && !ids.isEmpty() && !ids.contains(id.split(":")[0]))
+                        return MaredLang.get("mared.mods.wrong_id") + " " + String.join(", ", ids.stream().map(Object::toString).sorted().toList());
+                    if (template.files().keySet().stream().anyMatch(path -> files.stream().anyMatch(path::equalsIgnoreCase)))
+                        return MaredLang.get("mared.mods.conflict");
+                    return null;
+                } catch (IllegalArgumentException invalid) {
+                    return MaredLang.get("mared.mods.template_invalid");
+                }
+            }).customInput().inputLabel("mared.mods.template_id").maxLength(128).initialValue(initial));
+        });
+    }
+
+    private void templateInput(Project target, ModSectionTemplates.Kind kind, String id, List<String> inputs) {
+        if (!canCreateMod(target)) return;
+        var defaults = ModSectionTemplates.defaults(kind);
+        if (inputs.size() < defaults.size()) {
+            String label = switch (kind) {
+                case MATERIAL -> switch (inputs.size()) {
+                    case 0 -> "ingredient";
+                    case 1 -> "ingot";
+                    default -> "block";
+                };
+                case BLOCK, ITEM, FOOD, SWORD, PICKAXE, BLOCK_MODEL, ITEM_MODEL -> "texture";
+                case RECIPE, SHAPED, SMELTING -> inputs.isEmpty() ? "ingredient" : "result";
+                default -> "value";
+            };
+            overlays.push(new NameDialogOverlay(MaredLang.get(kind.key()), value -> {
+                inputs.add(value);
+                templateInput(target, kind, id, inputs);
+            }, accent(), false, value -> ModSectionTemplates.validResource(value) ? null : MaredLang.get("mared.mods.bad_resource"))
+                    .customInput().inputLabel("mared.mods.input." + label).maxLength(192).initialValue(defaults.get(inputs.size())));
+            return;
+        }
+        var template = ModSectionTemplates.create(kind, id, inputs);
+        String paths = String.join("\n", new TreeSet<>(template.files().keySet()));
+        overlays.push(new ConfirmDialogOverlay(MaredLang.get(kind.key()), id + "\n" + paths, () -> {
+            if (!canCreateMod(target)) return;
             submit(() -> {
                 storage.createTemplateFiles(target.id(), template.files());
                 return projectFiles(target);
@@ -1957,15 +2066,7 @@ public final class ScriptProjectEditor extends MaredComponent implements Disposa
                 applyProjectFiles((ProjectFiles) result);
                 open(template.mainFile());
             });
-        }, accent(), false, id -> {
-            try {
-                ModSectionTemplates.create(kind, id);
-                return null;
-            } catch (IllegalArgumentException invalid) {
-                return MaredLang.get("mared.mods.template_invalid");
-            }
-        }).customInput().inputLabel("mared.mods.template_id").maxLength(128).initialValue("example:example_entry")
-                .acceptLabel("mared.dialog.create"));
+        }, false, accent(), false, "mared.dialog.create"));
     }
 
     private boolean activeJson() {
@@ -2006,9 +2107,11 @@ public final class ScriptProjectEditor extends MaredComponent implements Disposa
     }
 
     private void previewTexture() {
-        if (!pngSelected()) return;
+        if (pngSelected()) previewTexture(filesPane.selectedEntry);
+    }
+
+    private void previewTexture(String file) {
         String id = project.id();
-        String file = filesPane.selectedEntry;
         submit(() -> storage.asset(id, file), result -> {
             try {
                 overlays.push(ProjectAssetPreview.texture(file, (byte[]) result, accent()));

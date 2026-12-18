@@ -1,4 +1,4 @@
-@@ start|Start|MaRed 0.5.1a workbench|Editor, Explorer and server workflows.|genesis workspace editor help start server
+@@ start|Start|MaRed 0.5.2 workbench|Editor, Explorer and server workflows.|genesis workspace editor help start server
 Choose a direction in Genesis. Sections and Explorer are on the left, open files are in the center, and Output is at the bottom. Press Ctrl+P to find a file and Ctrl+Shift+P to find an action. F1 opens this handbook. Press it again to return to the pane you were using.
 
 ::: editor|Document tab, path and current line
@@ -234,12 +234,17 @@ Save writes the working source. Export creates a separate archive. Java run comp
 => artifacts|Deliver an installable JAR
 
 @@ mod|Build|First standalone NeoForge mod|Starter, source edit, Gradle build and independent installation.|neoforge mod minecraft standalone template
+## Items and data
+Open a local NeoForge project under Mods. In Items, open the … menu and select Ingot, storage block and recipes. In a project named winter, try winter:tin. Pick a smelting ingredient and textures for the ingot and block without .png. Review the files before creating them.
+New items, blocks, entities, commands and configs have their own entry points. Do not register them again in ExampleMod. Keep manual registration in older files.
+Data includes recipes, tags, loot tables, advancements and NBT assemblies. Scripts can add a command. For winter:hello, use /winter_hello.
+Choose Related files with a generated class open. Check mod files and references includes open drafts. Select an issue to open its file. Save before building and test the mod in a test world.
 ## Create the starter
 Choose NeoForge project creation in Project and provide a unique mod id: 2–48 lowercase letters/digits/underscores, starting with a letter. minecraft, neoforge, mared and javafml are reserved. The template includes build.gradle, settings.gradle, gradle.properties, metadata and ExampleMod.java.
 
-New mods use the official NeoForge 1.21.1 ModDevGradle MDK snapshot 3bca8f1e0756c001e4b71f266c328d1568d29363, plugin 2.0.148, Gradle 9.2.1 and Java 21. NeoForge is pinned to the MaRed baseline 21.1.264. The initial mod version is 1.0.0. The original wrapper, examples, Config, client events, resources, datagen and publishing are included. Creation needs no external wrapper and executes no build. Building needs a full JDK 21 and network access for first-time dependency downloads.
+New mods use the official NeoForge 1.21.1 ModDevGradle MDK snapshot 3bca8f1e0756c001e4b71f266c328d1568d29363, plugin 2.0.148, Gradle 9.2.1 and Java 21. NeoForge is pinned to the MaRed baseline 21.1.265. The initial mod version is 1.0.0. The original wrapper, examples, Config, client events, resources, datagen and publishing are included. Creation needs no external wrapper and executes no build. Building needs a full JDK 21 and network access for first-time dependency downloads.
 ## Edit the entrypoint
-Open src/main/java/genesis/generated/mod_<id>/ExampleMod.java. Change the constructor log message and save. Do not replace @Mod with an ordinary main: the loader has its own entry lifecycle. That log message appears when the built mod is loaded, not during compilation.
+Open src/main/java/com/example/mod_<id>/ExampleMod.java. Change the constructor log message and save. Do not replace @Mod with an ordinary main: the loader has its own entry lifecycle. That log message appears when the built mod is loaded, not during compilation.
 ## Build and verify
 Check JDK 21 and Wrapper, discover tasks, select build and Build mod mode, then run. Resolve source and metadata failures. Select the main JAR from artifacts, obtain a verified copy and test in a separate compatible Minecraft/NeoForge client. Put it in mods and restart that client. MaRed is unnecessary unless you explicitly added a dependency.
 ## Larger projects

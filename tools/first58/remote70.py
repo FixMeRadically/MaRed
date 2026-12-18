@@ -287,7 +287,10 @@ class Worker:
  def start(self):
   self.auth_cache89=None
   profile=self.root/'generations/client-1';env=environment(self.spec['clientCommand'][0],profile);env.update(runtime(profile,self.spec));env.update({'GENESIS_REMOTE70_ROOT':str(self.root),'GENESIS_REMOTE70_RUN':self.id})
-  if inventory(profile)!=self.config['inventory'] or read_signed(profile/'remote70.marker',self.key)!=self.config:raise ValueError('REMOTE70_SOURCE_CHANGED')
+  # A restored profile can contain JARs beyond MAX_PATH even when the game directory itself fits.
+  from .return119 import copy_path
+  io_profile=copy_path(profile) if self.config.get('return119')=='MENU_ONLY' else profile
+  if inventory(io_profile)!=self.config['inventory'] or read_signed(io_profile/'remote70.marker',self.key)!=self.config:raise ValueError('REMOTE70_SOURCE_CHANGED')
   argv=[s.replace('{profile}',str(profile)) for s in self.argv(self.spec['clientCommand'])];self.job=self.job_factory(wrap_long(argv,profile),profile,env,self.root/'client.log')
  def command(self,phase):
   self.seq+=1;command={'run':self.id,'account':self.account,'inventory':self.config['inventory'],'phase':phase,'sequence':str(self.seq),'request':str(uuid.uuid4())};write_signed(self.root/'client.command',self.key,command);self.pending_command=command;return command
