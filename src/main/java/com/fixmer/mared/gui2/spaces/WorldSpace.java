@@ -28,6 +28,7 @@ import com.fixmer.mared.technology.world.WorldPreviewData;
 import com.fixmer.mared.technology.world.WorldPreviewLauncher;
 import com.fixmer.mared.technology.world.WorldScanPayload;
 import com.fixmer.mared.technology.world.WorldScanScreen;
+import com.fixmer.mared.technology.world.WorldDesignState;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.util.ArrayList;
@@ -65,6 +66,7 @@ public final class WorldSpace implements MaredSpace {
     private String feedback = "";
     private boolean heightProfile;
     private String toolReply = "";
+    private WorldDesignState design = new WorldDesignState();
 
     public WorldSpace(MaredNavigation navigation, WorkbenchPreferences preferences) {
         this.navigation = navigation;
@@ -520,6 +522,12 @@ public final class WorldSpace implements MaredSpace {
         entries.add(tool("palette", snapshot != null && snapshot.summary().surfaces() > 0, this::exportPalette));
         entries.add(tool("reset_camera", snapshot != null, () -> setCamera(WorldTerrain.Camera.home())));
         entries.add(ContextMenuEntry.divider());
+        entries.add(tool("design_status", true, () -> copy(design.summary(), "design.copied")));
+        entries.add(tool("design_edit", true, () -> openDesignEditor(anchor)));
+        entries.add(tool("design_undo", true, () -> { if (design.undo()) feedback = "design.undone"; }));
+        entries.add(tool("design_save", true, () -> { try { design.save(); feedback = "design.saved"; } catch (IOException e) { feedback = "design.failed"; } }));
+        entries.add(tool("design_compare", true, () -> copy(design.summary() + "\n" + (snapshot == null ? "no snapshot" : snapshot.summary()), "design.copied")));
+        entries.add(ContextMenuEntry.divider());
         entries.add(tool("scan", server, () -> field("scan", 3, " 20000",
             fields -> send("scan " + String.join(" ", fields)))));
         entries.add(tool("map", WorldScanScreen.available(), WorldScanScreen::openLatest));
@@ -544,6 +552,35 @@ public final class WorldSpace implements MaredSpace {
             tool("assembly_retry", true, () -> send("assembly retry")),
             tool("assembly_archive", true, () -> send("assembly archive")));
         runtime.session().overlayManager().push(new ContextMenuOverlay(anchor.x(), anchor.bottom() + 2, entries).category(accent()));
+    }
+
+    private void openDesignEditor(Rect anchor) {
+        var runtime = RuntimeProvider.peek();
+        if (runtime == null) return;
+        var entries = new ArrayList<ContextMenuEntry>();
+        entries.add(tool("design_terrain", true, () -> editDesign("terrainSeed", "" + design.terrainSeed)));
+        entries.add(tool("design_features", true, () -> editDesign("featureSeed", "" + design.featureSeed)));
+        entries.add(tool("design_climate", true, () -> editDesign("temperature", "" + design.temperature)));
+        entries.add(tool("design_humidity", true, () -> editDesign("humidity", "" + design.humidity)));
+        entries.add(tool("design_noise", true, () -> editDesign("amplitude", "" + design.terrainAmplitude)));
+        entries.add(tool("design_water", true, () -> editDesign("rivers", "" + design.riverStrength)));
+        entries.add(tool("design_caves", true, () -> editDesign("caves", "" + design.caveFrequency)));
+        entries.add(tool("design_layers", true, () -> editDesign("layers", "" + design.undergroundLayer)));
+        entries.add(tool("design_ores", true, () -> editDesign("ores", design.ores)));
+        entries.add(tool("design_vegetation", true, () -> editDesign("vegetation", design.vegetation)));
+        entries.add(tool("design_structures", true, () -> editDesign("structures", design.structures)));
+        entries.add(tool("design_roads", true, () -> editDesign("roads", design.roads)));
+        runtime.session().overlayManager().push(new ContextMenuOverlay(anchor.x(), anchor.bottom() + 2, entries).category(accent()));
+    }
+
+    private void editDesign(String key, String initial) {
+        var runtime = RuntimeProvider.peek();
+        if (runtime == null) return;
+        runtime.session().overlayManager().push(new NameDialogOverlay(tr("tools.design_" + key), value -> {
+            try { design.edit(key, value.trim()); feedback = "design.changed"; }
+            catch (RuntimeException error) { feedback = "design.invalid"; }
+        }, accent(), false, value -> value == null || value.trim().isEmpty() ? tr("tools.invalid") : null)
+                .customInput().inputLabel("mared.world.tools.design.input").maxLength(240).initialValue(initial));
     }
 
     private static ContextMenuEntry tool(String key, boolean enabled, Runnable action) {
